@@ -5,7 +5,6 @@ import (
 	"context"
 	"io/fs"
 	"net/http"
-	"path/filepath"
 	"sync"
 	"time"
 
@@ -73,6 +72,12 @@ func NewServer(cfg *config.Config, db *storage.DB, bus *events.Bus, p *proxy.Pro
 		}})
 	})
 	p.SetExtensionManager(extMgr)
+	// Extensions are global (shared across all projects): load them once from
+	// ~/.pandorabox/extensions at startup. Best-effort — a missing dir or a bad
+	// extension must never block startup.
+	if dir := globalExtensionsDir(); dir != "" {
+		_ = extMgr.LoadDir(dir)
+	}
 	return &Server{
 		cfg:             cfg,
 		db:              db,
@@ -97,12 +102,8 @@ func (s *Server) SetProject(mgr *project.Manager, appCfg *project.AppConfig) {
 	s.project = mgr
 	s.appCfg = appCfg
 	s.projectMu.Unlock()
-
-	// Load this project's extensions (from <project>/extensions). Best-effort:
-	// a missing dir or a bad extension must never block a project switch.
-	if s.extMgr != nil && mgr != nil {
-		_ = s.extMgr.LoadDir(filepath.Join(mgr.Path(), "extensions"))
-	}
+	// Extensions are global (loaded once at startup from ~/.pandorabox/extensions),
+	// not per-project, so a project switch does not reload them.
 }
 
 // SetTeamClient attaches a running team client to the API server.

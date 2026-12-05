@@ -1079,9 +1079,9 @@ function ExtensionsSettings() {
         </button>
       </div>
       <p className="text-sm text-muted-foreground">
-        Sandboxed WASM plugins from this project's <code className="font-mono">extensions/</code> folder. Each runs in an
-        isolated runtime with no filesystem, network, or environment access unless its manifest requests it, and can
-        inspect, modify, or drop requests and responses.
+        Sandboxed WASM plugins, shared across all projects, from <code className="font-mono">~/.pandorabox/extensions/</code>.
+        Each runs in an isolated runtime with no filesystem, network, or environment access unless its manifest requests
+        it, and can inspect, modify, or drop requests and responses.
       </p>
 
       {extensions === null ? (
@@ -1089,7 +1089,7 @@ function ExtensionsSettings() {
       ) : extensions.length === 0 ? (
         <div className="rounded-xl border border-border bg-background/50 px-4 py-6 text-center text-sm text-muted-foreground">
           No extensions found. Drop a folder with a <code className="font-mono">pandorabox-ext.json</code> and a
-          <code className="font-mono"> .wasm</code> into the project's <code className="font-mono">extensions/</code> directory, then Reload.
+          <code className="font-mono"> .wasm</code> into <code className="font-mono">~/.pandorabox/extensions/</code>, then Reload.
         </div>
       ) : (
         <div className="space-y-2">

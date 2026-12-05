@@ -9,17 +9,20 @@ extension is offline by construction.
 
 ## Where they live
 
-Each project has an `extensions/` directory beside its `pandora.db`:
+Extensions are **global** — installed once and shared across every project.
+They live in `~/.pandorabox/extensions/`:
 
 ```
-<project>/extensions/
+~/.pandorabox/extensions/
   my-ext/
     pandorabox-ext.json
     my-ext.wasm
 ```
 
-Manage them in **Settings → Extensions** (list, enable/disable, reload), or over
-REST: `GET /api/extensions`, `POST /api/extensions/{id}/toggle`,
+Enable state is global too (persisted in each manifest), so switching projects
+does not change which extensions are active. Manage them in
+**Settings → Extensions** (list, enable/disable, reload), or over REST:
+`GET /api/extensions`, `POST /api/extensions/{id}/toggle`,
 `POST /api/extensions/reload`.
 
 ## Manifest — `pandorabox-ext.json`
@@ -86,5 +89,5 @@ cd examples/tagger
 GOOS=wasip1 GOARCH=wasm go build -o tagger.wasm .
 ```
 
-Copy `tagger.wasm` + `pandorabox-ext.json` into `<project>/extensions/tagger/`,
-open **Settings → Extensions**, and enable it.
+Copy `tagger.wasm` + `pandorabox-ext.json` into `~/.pandorabox/extensions/tagger/`,
+open **Settings → Extensions**, click **Reload**, and enable it.

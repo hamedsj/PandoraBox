@@ -4,19 +4,28 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"os"
 	"path/filepath"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/hamedsj5/pandorabox/internal/project"
 )
 
-// extensionsDir is where a project keeps its extensions: <project>/extensions.
-func extensionsDir(mgr *project.Manager) string {
-	return filepath.Join(mgr.Path(), "extensions")
+// globalExtensionsDir is the single, shared extensions folder used across every
+// project: ~/.pandorabox/extensions. Extensions are installed once and apply to
+// all projects (they are not per-project). Returns "" if the home dir can't be
+// resolved; the directory is created if missing.
+func globalExtensionsDir() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	dir := filepath.Join(home, ".pandorabox", "extensions")
+	_ = os.MkdirAll(dir, 0o755)
+	return dir
 }
 
-// listExtensions returns every extension loaded for the current project, with
-// its manifest (id, name, hooks, permissions) and enable state.
+// listExtensions returns every globally-installed extension with its manifest
+// (id, name, hooks, permissions) and enable state.
 func (s *Server) listExtensions(w http.ResponseWriter, r *http.Request) {
 	if s.extMgr == nil {
 		writeJSON(w, http.StatusOK, map[string]interface{}{"extensions": []interface{}{}})
@@ -47,16 +56,13 @@ func (s *Server) toggleExtension(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]interface{}{"id": id, "enabled": body.Enabled})
 }
 
-// reloadExtensions rescans the current project's extensions directory.
+// reloadExtensions rescans the global extensions directory.
 func (s *Server) reloadExtensions(w http.ResponseWriter, r *http.Request) {
-	s.projectMu.RLock()
-	mgr := s.project
-	s.projectMu.RUnlock()
-	if s.extMgr == nil || mgr == nil {
+	if s.extMgr == nil {
 		writeJSON(w, http.StatusOK, map[string]interface{}{"extensions": []interface{}{}})
 		return
 	}
-	if err := s.extMgr.LoadDir(extensionsDir(mgr)); err != nil {
+	if err := s.extMgr.LoadDir(globalExtensionsDir()); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}

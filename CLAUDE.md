@@ -74,7 +74,7 @@ When an upstream request fails inside the MITM loop, use `continue` (not `return
 - Retention sweep + `auto_vacuum=INCREMENTAL` bound project size (`internal/storage/retention.go`, `proxy.onCaptured`).
 
 ## Extensions (`internal/ext`)
-Sandboxed WASM plugins (wazero + WASI). Stdio JSON ABI (packet in / decision out), capability-gated (no FS/net/env unless manifest grants `clock`/`random`). Loaded per project from `<project>/extensions/`. Hooks run in `roundTrip` after match-replace/middleware. See `extensions/README.md`.
+Sandboxed WASM plugins (wazero + WASI). Stdio JSON ABI (packet in / decision out), capability-gated (no FS/net/env unless manifest grants `clock`/`random`). **Global** (shared across all projects), loaded once at startup from `~/.pandorabox/extensions/` — not per-project. Hooks run in `roundTrip` after match-replace/middleware. See `extensions/README.md`.
 
 ## UI dependencies
 - React 19, React Router v7, Tailwind CSS 3
