@@ -19,6 +19,9 @@ use serde_json::{json, Value};
 /// main.rs calls back into.
 pub const INIT_SCRIPT: &str = r#"
 (function () {
+  // Mark the document so the UI can round the window corners and go transparent
+  // only inside the shell (never in a plain browser).
+  try { document.documentElement.classList.add('pb-shell'); } catch (e) {}
   if (window.electron) return;
   const pending = {};
   let seq = 0;

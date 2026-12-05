@@ -112,7 +112,7 @@ export function ProjectLauncher() {
   }
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground select-none">
+    <div className="pb-window flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground select-none">
       {/* No header — just a draggable strip carrying the custom window controls
           (macOS-style, top-left). */}
       <div onMouseDown={startWindowDrag} className="flex h-8 shrink-0 items-center justify-start pl-3">

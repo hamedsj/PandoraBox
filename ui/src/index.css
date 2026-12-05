@@ -38,6 +38,20 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
+/* Native shell only: make the document transparent so the app's rounded
+   container reveals the (frameless, transparent) window edges — giving rounded
+   window corners. The root container (.pb-window) paints the opaque background
+   and clips to the radius. In a plain browser none of this applies. */
+html.pb-shell,
+html.pb-shell body,
+html.pb-shell #root {
+  background: transparent !important;
+}
+.pb-shell .pb-window {
+  border-radius: 10px;
+  overflow: hidden;
+}
+
 /* Custom range slider styling */
 input[type="range"] {
   -webkit-appearance: none;

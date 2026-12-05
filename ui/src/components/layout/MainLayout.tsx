@@ -75,7 +75,7 @@ export function MainLayout() {
   }, [toggleConsole])
 
   return (
-    <div className="flex flex-col h-screen bg-background text-foreground overflow-hidden">
+    <div className="pb-window flex flex-col h-screen bg-background text-foreground overflow-hidden">
       {/* Custom header for the frameless shell (renders nothing in a browser). */}
       <AppTitleBar />
       <div className="flex flex-1 min-h-0 overflow-hidden">

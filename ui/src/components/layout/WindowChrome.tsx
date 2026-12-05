@@ -33,19 +33,19 @@ export function WindowControls({ showMaximize = true, className }: { showMaximiz
   const el = shellBridge()
   if (!el) return null
   const stop = (e: React.MouseEvent) => e.stopPropagation()
-  const dot = 'group/light flex h-[12px] w-[12px] items-center justify-center rounded-full active:brightness-90'
-  const glyph = 'text-[9px] font-bold leading-none text-black/55 opacity-0 transition-opacity group-hover/traffic:opacity-100'
+  const dot = 'group/light flex h-[15px] w-[15px] items-center justify-center rounded-full border border-black/10 active:brightness-90'
+  const glyph = 'font-semibold leading-none text-black/55 opacity-0 transition-opacity group-hover/traffic:opacity-100'
   return (
-    <div className={cn('group/traffic flex items-center gap-2', className)} onMouseDown={stop}>
+    <div className={cn('group/traffic flex items-center gap-[9px]', className)} onMouseDown={stop}>
       <button aria-label="Close" onClick={() => el.closeWindow?.()} className={cn(dot, 'bg-[#ff5f57]')}>
-        <span className={cn(glyph, 'text-[8px]')}>✕</span>
+        <span className={cn(glyph, 'text-[10px]')}>✕</span>
       </button>
       <button aria-label="Minimize" onClick={() => el.minimizeWindow?.()} className={cn(dot, 'bg-[#febc2e]')}>
-        <span className={glyph}>−</span>
+        <span className={cn(glyph, 'text-[12px] -mt-px')}>−</span>
       </button>
       {showMaximize && (
         <button aria-label="Maximize" onClick={() => el.maximizeWindow?.()} className={cn(dot, 'bg-[#28c840]')}>
-          <span className={cn(glyph, 'text-[8px]')}>+</span>
+          <span className={cn(glyph, 'text-[11px]')}>+</span>
         </button>
       )}
     </div>

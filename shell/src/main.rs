@@ -14,7 +14,7 @@ use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::Duration;
 
-use tao::dpi::LogicalSize;
+use tao::dpi::{LogicalPosition, LogicalSize};
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
 use tao::window::WindowBuilder;
@@ -93,6 +93,7 @@ fn main() -> wry::Result<()> {
     let window = WindowBuilder::new()
         .with_title("PandoraBox")
         .with_decorations(false) // frameless: the web UI draws its own header + window controls
+        .with_transparent(true) // lets the web UI round the window corners
         .with_inner_size(LogicalSize::new(540.0, 400.0))
         .with_min_inner_size(LogicalSize::new(460.0, 360.0))
         .build(&event_loop)
@@ -103,6 +104,7 @@ fn main() -> wry::Result<()> {
     // scope and native dialogs / CLI install can run and resolve the JS promise.
     let proxy = event_loop.create_proxy();
     let webview = WebViewBuilder::new(&window)
+        .with_transparent(true) // so the rounded-corner CSS reveals the window edges
         // Open to the project chooser; it switches the backend to the chosen
         // project and then enters the app (SPA-navigates to /history).
         .with_url(&format!("{API_BASE}/launcher"))
@@ -125,9 +127,23 @@ fn main() -> wry::Result<()> {
                     // app window, then raise the minimum so it can't be shrunk
                     // back to launcher size.
                     "enterApp" => {
+                        // Grow to a large, centered, floating window (not
+                        // maximized) so the rounded corners stay visible.
                         window.set_min_inner_size(Some(LogicalSize::new(900.0, 600.0)));
-                        window.set_inner_size(LogicalSize::new(1400.0, 900.0));
-                        window.set_maximized(true);
+                        if let Some(mon) = window.current_monitor() {
+                            let scale = mon.scale_factor();
+                            let msize = mon.size().to_logical::<f64>(scale);
+                            let mpos = mon.position().to_logical::<f64>(scale);
+                            let w = (msize.width * 0.9).max(900.0);
+                            let h = (msize.height * 0.9).max(600.0);
+                            window.set_inner_size(LogicalSize::new(w, h));
+                            window.set_outer_position(LogicalPosition::new(
+                                mpos.x + (msize.width - w) / 2.0,
+                                mpos.y + (msize.height - h) / 2.0,
+                            ));
+                        } else {
+                            window.set_inner_size(LogicalSize::new(1400.0, 900.0));
+                        }
                         serde_json::Value::Null
                     }
                     // Custom window controls (the window is frameless).
