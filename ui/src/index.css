@@ -23,6 +23,10 @@
 
 * {
   border-color: hsl(var(--border));
+  /* Kill the horizontal rubber-band / "spring" overscroll on every scroll
+     container (native-app feel; the webview otherwise bounces at the ends).
+     Horizontal only — vertical scrolling is left untouched. */
+  overscroll-behavior-x: none;
 }
 
 body {
