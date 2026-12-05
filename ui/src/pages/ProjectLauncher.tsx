@@ -70,6 +70,8 @@ export function ProjectLauncher() {
       } else {
         await api.project.open(path) // handles the temp path too
       }
+      // In the native shell, grow the small launcher window to the full app size.
+      try { await (window as any).electron?.enterApp?.() } catch { /* ignore */ }
       navigate('/history')
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))

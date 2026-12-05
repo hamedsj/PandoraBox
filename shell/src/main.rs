@@ -87,13 +87,15 @@ fn main() -> wry::Result<()> {
     wait_ready(40);
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    // Start small, sized for the launcher (the project chooser the shell opens
+    // to). It grows to the full app size on the `enterApp` bridge call, fired
+    // when a project is chosen.
     let window = WindowBuilder::new()
         .with_title("PandoraBox")
-        .with_inner_size(LogicalSize::new(1400.0, 900.0))
-        .with_min_inner_size(LogicalSize::new(900.0, 600.0))
+        .with_inner_size(LogicalSize::new(540.0, 400.0))
+        .with_min_inner_size(LogicalSize::new(460.0, 360.0))
         .build(&event_loop)
         .expect("window");
-    window.set_maximized(true);
 
     // The IPC handler runs on the webview thread; it only parses and forwards
     // each call into the event loop (via the proxy), where the webview is in
@@ -117,7 +119,17 @@ fn main() -> wry::Result<()> {
         *control_flow = ControlFlow::Wait;
         match event {
             Event::UserEvent(UserEvent::Ipc(call)) => {
-                let value = bridge::handle(&call.method, &backend_bin);
+                let value = if call.method == "enterApp" {
+                    // Entering the app: grow from the small launcher to the full
+                    // app window, then raise the minimum so it can't be shrunk
+                    // back to launcher size.
+                    window.set_min_inner_size(Some(LogicalSize::new(900.0, 600.0)));
+                    window.set_inner_size(LogicalSize::new(1400.0, 900.0));
+                    window.set_maximized(true);
+                    serde_json::Value::Null
+                } else {
+                    bridge::handle(&call.method, &backend_bin)
+                };
                 // __pbResolve(id, "<json>") — serialize the result to JSON, then
                 // again as a JS string literal so the shim can JSON.parse it.
                 let json = value.to_string();
