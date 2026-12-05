@@ -6,11 +6,11 @@ import { useProxyStore } from '@/store/proxy'
 import { TeamSettings } from '@/components/settings/TeamSettings'
 import { shortcutDefinitions, type ShortcutActionId } from '@/shortcuts/actions'
 import { eventToShortcut, formatShortcut } from '@/lib/shortcuts'
-import { Download, Sun, Moon, Palette, Type, Check, Shield, Server, Globe, LayoutDashboard, Keyboard, RotateCcw, Bot, Users, Blocks } from 'lucide-react'
+import { Download, Sun, Moon, Palette, Type, Check, Shield, Server, Globe, LayoutDashboard, Keyboard, RotateCcw, Bot, Users, Blocks, ChevronLeft, ChevronRight } from 'lucide-react'
 import type { Extension } from '@/api/client'
 import { cn } from '@/lib/utils'
 import { copyText } from '@/lib/clipboard'
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { toast } from 'sonner'
 
 const accentColors: { value: AccentColor; label: string }[] = [
@@ -254,8 +254,9 @@ export function SettingsPage() {
     <div className="p-6 max-w-4xl mx-auto space-y-6 overflow-auto h-full">
       <h1 className="text-lg font-semibold">Settings</h1>
 
-      {/* Tabs */}
-      <div className="flex gap-2 p-1 bg-muted rounded-lg mb-6">
+      {/* Tabs — single row; when they don't all fit, chevron arrows scroll the
+          strip left/right instead of overflowing the page. */}
+      <ScrollableTabs activeKey={activeTab}>
         <TabButton
           icon={Palette}
           label="Appearance"
@@ -298,7 +299,7 @@ export function SettingsPage() {
           active={activeTab === 'team'}
           onClick={() => setActiveTab('team')}
         />
-      </div>
+      </ScrollableTabs>
 
       {/* Appearance Tab */}
       {activeTab === 'appearance' && (
@@ -1131,12 +1132,89 @@ function ExtensionsSettings() {
   )
 }
 
+// Single-row tab strip that scrolls horizontally with chevron arrows when the
+// tabs don't all fit (instead of overflowing the page). The arrows appear only
+// on the side there is more to see, and the active tab is scrolled into view.
+function ScrollableTabs({ children, activeKey }: { children: React.ReactNode; activeKey: string }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [canLeft, setCanLeft] = useState(false)
+  const [canRight, setCanRight] = useState(false)
+
+  const update = () => {
+    const el = ref.current
+    if (!el) return
+    setCanLeft(el.scrollLeft > 1)
+    setCanRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 1)
+  }
+
+  useEffect(() => {
+    update()
+    const el = ref.current
+    if (!el) return
+    const ro = new ResizeObserver(update)
+    ro.observe(el)
+    window.addEventListener('resize', update)
+    return () => {
+      ro.disconnect()
+      window.removeEventListener('resize', update)
+    }
+  }, [])
+
+  // Keep the selected tab visible when it changes (e.g. clicked while partly off-screen).
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const activeBtn = el.querySelector<HTMLElement>('[data-active="true"]')
+    activeBtn?.scrollIntoView({ inline: 'nearest', block: 'nearest' })
+    update()
+  }, [activeKey])
+
+  const scroll = (dir: number) => {
+    const el = ref.current
+    if (!el) return
+    el.scrollBy({ left: dir * Math.max(160, el.clientWidth * 0.6), behavior: 'smooth' })
+  }
+
+  return (
+    <div className="relative mb-6">
+      {canLeft && (
+        <button
+          type="button"
+          aria-label="Scroll tabs left"
+          onClick={() => scroll(-1)}
+          className="absolute inset-y-0 left-0 z-10 flex items-center rounded-l-lg bg-gradient-to-r from-muted via-muted to-transparent pl-1 pr-4 text-muted-foreground hover:text-foreground"
+        >
+          <ChevronLeft size={16} />
+        </button>
+      )}
+      <div
+        ref={ref}
+        onScroll={update}
+        className="flex gap-2 p-1 bg-muted rounded-lg overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      >
+        {children}
+      </div>
+      {canRight && (
+        <button
+          type="button"
+          aria-label="Scroll tabs right"
+          onClick={() => scroll(1)}
+          className="absolute inset-y-0 right-0 z-10 flex items-center rounded-r-lg bg-gradient-to-l from-muted via-muted to-transparent pr-1 pl-4 text-muted-foreground hover:text-foreground"
+        >
+          <ChevronRight size={16} />
+        </button>
+      )}
+    </div>
+  )
+}
+
 function TabButton({ icon: Icon, label, active, onClick }: { icon: any; label: string; active: boolean; onClick: () => void }) {
   return (
     <button
       onClick={onClick}
+      data-active={active}
       className={cn(
-        'flex items-center gap-2 px-4 py-2 rounded-md text-sm font-medium transition-all',
+        'flex shrink-0 items-center gap-2 px-4 py-2 rounded-md text-sm font-medium transition-all whitespace-nowrap',
         active
           ? 'bg-background shadow-sm text-foreground'
           : 'text-muted-foreground hover:text-foreground'
