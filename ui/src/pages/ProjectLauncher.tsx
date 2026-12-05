@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { FolderPlus, FolderOpen, X } from 'lucide-react'
 import { api } from '@/api/client'
 import { cn } from '@/lib/utils'
+import { WindowControls, startWindowDrag } from '@/components/layout/WindowChrome'
 
 // Startup project chooser for the native shell. Unlike the Electron launcher
 // (which spawned a backend per project over window.launcher), the shell runs a
@@ -112,19 +113,13 @@ export function ProjectLauncher() {
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground select-none">
-      {/* Header */}
-      <div className="flex items-center gap-2.5 border-b border-border bg-primary/10 px-4 py-3 shrink-0">
-        <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-background p-1 shrink-0">
-          <img src="/logo-trimmed.png" alt="PandoraBox" className="h-full w-full object-contain" />
-        </div>
-        <div className="min-w-0">
-          <div className="text-[13px] font-semibold leading-tight">PandoraBox</div>
-          <div className="text-[11px] text-muted-foreground leading-tight">Choose a project to open</div>
-        </div>
+      {/* No header — just a draggable strip carrying the custom window controls. */}
+      <div onMouseDown={startWindowDrag} className="flex h-8 shrink-0 items-center justify-end px-1.5">
+        <WindowControls showMaximize={false} />
       </div>
 
       {/* Project list — fills the available height */}
-      <div className="flex-1 min-h-0 overflow-y-auto p-2">
+      <div className="flex-1 min-h-0 overflow-y-auto px-2 pb-2">
         <p className="px-2 pb-1.5 pt-1 text-[10px] font-bold uppercase tracking-widest text-muted-foreground">Projects</p>
         {entries.length === 0 ? (
           <div className="px-2 py-6 text-center text-sm text-muted-foreground">No recent projects. Create or open one below.</div>

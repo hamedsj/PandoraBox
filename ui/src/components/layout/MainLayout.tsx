@@ -12,6 +12,7 @@ import { useFlowsStore } from '@/store/flows'
 import { useConsoleStore } from '@/store/console'
 import { Toaster } from 'sonner'
 import { SelectionConverterPopup } from './SelectionConverterPopup'
+import { AppTitleBar } from './WindowChrome'
 
 export function MainLayout() {
   useWebSocket()
@@ -74,14 +75,18 @@ export function MainLayout() {
   }, [toggleConsole])
 
   return (
-    <div className="flex h-screen bg-background text-foreground overflow-hidden">
-      <Sidebar />
-      <main className="flex-1 overflow-hidden">
-        <Outlet />
-      </main>
-      <ConsolePanel />
-      <SelectionConverterPopup />
-      <Toaster position="bottom-right" theme="dark" richColors />
+    <div className="flex flex-col h-screen bg-background text-foreground overflow-hidden">
+      {/* Custom header for the frameless shell (renders nothing in a browser). */}
+      <AppTitleBar />
+      <div className="flex flex-1 min-h-0 overflow-hidden">
+        <Sidebar />
+        <main className="flex-1 overflow-hidden">
+          <Outlet />
+        </main>
+        <ConsolePanel />
+        <SelectionConverterPopup />
+        <Toaster position="bottom-right" theme="dark" richColors />
+      </div>
     </div>
   )
 }

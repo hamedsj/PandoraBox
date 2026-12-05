@@ -92,6 +92,7 @@ fn main() -> wry::Result<()> {
     // when a project is chosen.
     let window = WindowBuilder::new()
         .with_title("PandoraBox")
+        .with_decorations(false) // frameless: the web UI draws its own header + window controls
         .with_inner_size(LogicalSize::new(540.0, 400.0))
         .with_min_inner_size(LogicalSize::new(460.0, 360.0))
         .build(&event_loop)
@@ -119,16 +120,37 @@ fn main() -> wry::Result<()> {
         *control_flow = ControlFlow::Wait;
         match event {
             Event::UserEvent(UserEvent::Ipc(call)) => {
-                let value = if call.method == "enterApp" {
+                let value = match call.method.as_str() {
                     // Entering the app: grow from the small launcher to the full
                     // app window, then raise the minimum so it can't be shrunk
                     // back to launcher size.
-                    window.set_min_inner_size(Some(LogicalSize::new(900.0, 600.0)));
-                    window.set_inner_size(LogicalSize::new(1400.0, 900.0));
-                    window.set_maximized(true);
-                    serde_json::Value::Null
-                } else {
-                    bridge::handle(&call.method, &backend_bin)
+                    "enterApp" => {
+                        window.set_min_inner_size(Some(LogicalSize::new(900.0, 600.0)));
+                        window.set_inner_size(LogicalSize::new(1400.0, 900.0));
+                        window.set_maximized(true);
+                        serde_json::Value::Null
+                    }
+                    // Custom window controls (the window is frameless).
+                    "minimizeWindow" => {
+                        window.set_minimized(true);
+                        serde_json::Value::Null
+                    }
+                    "maximizeWindow" => {
+                        window.set_maximized(!window.is_maximized());
+                        serde_json::Value::Null
+                    }
+                    "startDrag" => {
+                        let _ = window.drag_window();
+                        serde_json::Value::Null
+                    }
+                    "closeWindow" => {
+                        if let Some(mut c) = backend.take() {
+                            let _ = c.kill();
+                        }
+                        *control_flow = ControlFlow::Exit;
+                        serde_json::Value::Null
+                    }
+                    _ => bridge::handle(&call.method, &backend_bin),
                 };
                 // __pbResolve(id, "<json>") — serialize the result to JSON, then
                 // again as a JS string literal so the shim can JSON.parse it.

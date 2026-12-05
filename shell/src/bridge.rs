@@ -40,6 +40,11 @@ pub const INIT_SCRIPT: &str = r#"
     installCli: function () { return call('installCli'); },
     // Grow the small launcher window to the full app size when entering the app.
     enterApp: function () { return call('enterApp'); },
+    // Custom window controls (the native title bar is hidden).
+    minimizeWindow: function () { return call('minimizeWindow'); },
+    maximizeWindow: function () { return call('maximizeWindow'); },
+    closeWindow: function () { return call('closeWindow'); },
+    startDrag: function () { return call('startDrag'); },
   };
 })();
 "#;
