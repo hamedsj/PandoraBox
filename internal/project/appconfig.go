@@ -93,3 +93,18 @@ func (c *AppConfig) AddRecent(path string) {
 	}
 	c.LastProject = path
 }
+
+// RemoveRecent drops a path from the recent-projects list (the project's files
+// on disk are untouched). If it was the last project, LastProject is cleared.
+func (c *AppConfig) RemoveRecent(path string) {
+	filtered := c.RecentProjects[:0]
+	for _, p := range c.RecentProjects {
+		if p != path {
+			filtered = append(filtered, p)
+		}
+	}
+	c.RecentProjects = filtered
+	if c.LastProject == path {
+		c.LastProject = ""
+	}
+}

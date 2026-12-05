@@ -432,3 +432,27 @@ func (s *Server) getTempProjectPath(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"path": p})
 }
+
+// removeRecentProject drops a project from the recent-projects list only; the
+// project's files on disk are left intact.
+func (s *Server) removeRecentProject(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Path string `json:"path"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if body.Path == "" {
+		writeError(w, http.StatusBadRequest, "path required")
+		return
+	}
+	s.projectMu.RLock()
+	appCfg := s.appCfg
+	s.projectMu.RUnlock()
+	if appCfg != nil {
+		appCfg.RemoveRecent(body.Path)
+		_ = appCfg.Save()
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"success": true})
+}

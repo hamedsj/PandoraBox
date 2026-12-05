@@ -9,7 +9,11 @@ import { cn } from '@/lib/utils'
 // single backend, so this is a pure REST client: it lists recent projects, lets
 // you open/create one (native folder dialog via the window.electron bridge, with
 // a typed-path fallback in a plain browser), switches the running backend to it,
-// then enters the app. Reached at /launcher; the shell opens here on start.
+// then enters the app. Reached at /launcher; the shell opens here on start and
+// grows the window to full size via window.electron.enterApp() on launch.
+//
+// The layout fills the window edge-to-edge (no card margin) — the shell sizes a
+// small window around exactly this content.
 
 interface Entry {
   path: string
@@ -55,7 +59,7 @@ export function ProjectLauncher() {
         list.push({ path: r.path, name: r.name || r.path.split('/').pop() || r.path, kind: 'recent' })
       }
       setEntries(list)
-      setSelected(current?.path ?? list[0]?.path ?? null)
+      setSelected((prev) => (prev && list.some((e) => e.path === prev) ? prev : current?.path ?? list[0]?.path ?? null))
     } catch (e) {
       setError(String(e))
     }
@@ -98,85 +102,102 @@ export function ProjectLauncher() {
     setPathPrompt(null)
   }
 
+  // Drop a project from the recent list only (files on disk are kept).
+  async function removeRecent(e: React.MouseEvent, path: string) {
+    e.stopPropagation()
+    try { await api.project.removeRecent(path) } catch { /* keep UI responsive */ }
+    setEntries((prev) => prev.filter((p) => p.path !== path))
+    if (selected === path) setSelected((prevSel) => (prevSel === path ? null : prevSel))
+  }
+
   return (
-    <div className="flex h-screen flex-col items-center justify-center bg-background text-foreground select-none">
-      <div className="w-[460px] max-w-[92vw] rounded-2xl border border-border bg-card shadow-2xl overflow-hidden">
-        {/* Header */}
-        <div className="flex items-center gap-2.5 border-b border-border bg-primary/10 px-5 py-4">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-background p-1">
-            <img src="/logo-trimmed.png" alt="PandoraBox" className="h-full w-full object-contain" />
-          </div>
-          <div>
-            <div className="text-sm font-semibold leading-tight">PandoraBox</div>
-            <div className="text-[11px] text-muted-foreground leading-tight">Choose a project to open</div>
-          </div>
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground select-none">
+      {/* Header */}
+      <div className="flex items-center gap-2.5 border-b border-border bg-primary/10 px-4 py-3 shrink-0">
+        <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-background p-1 shrink-0">
+          <img src="/logo-trimmed.png" alt="PandoraBox" className="h-full w-full object-contain" />
         </div>
-
-        {/* Project list */}
-        <div className="max-h-[46vh] overflow-y-auto p-3">
-          <p className="px-1 pb-2 text-[10px] font-bold uppercase tracking-widest text-muted-foreground">Projects</p>
-          {entries.length === 0 ? (
-            <div className="px-2 py-6 text-center text-sm text-muted-foreground">No recent projects. Create or open one below.</div>
-          ) : (
-            <div className="space-y-0.5">
-              {entries.map((p) => (
-                <button
-                  key={p.path}
-                  onClick={() => setSelected(p.path)}
-                  onDoubleClick={() => enter(p.path, 'open')}
-                  title={p.path}
-                  className={cn(
-                    'group flex w-full items-center gap-2 rounded-lg border-[1.5px] px-3 py-2 text-left text-[13px] transition-all',
-                    selected === p.path
-                      ? 'border-primary/40 bg-primary/10 font-medium text-foreground'
-                      : 'border-transparent text-muted-foreground hover:bg-muted hover:text-foreground',
-                  )}
-                >
-                  <div className={cn('h-1.5 w-1.5 shrink-0 rounded-full', selected === p.path ? 'bg-primary' : 'bg-border')} />
-                  <span className="flex-1 truncate">{p.name}</span>
-                  {p.kind === 'temp' && (
-                    <span className={cn('shrink-0 rounded px-[5px] py-[2px] text-[9px] font-bold uppercase tracking-wide', selected === p.path ? 'bg-primary/20 text-primary' : 'bg-muted text-muted-foreground')}>Temp</span>
-                  )}
-                  {p.kind === 'current' && (
-                    <span className="shrink-0 rounded bg-muted px-[5px] py-[2px] text-[9px] font-bold uppercase tracking-wide text-muted-foreground">Open</span>
-                  )}
-                </button>
-              ))}
-            </div>
-          )}
+        <div className="min-w-0">
+          <div className="text-[13px] font-semibold leading-tight">PandoraBox</div>
+          <div className="text-[11px] text-muted-foreground leading-tight">Choose a project to open</div>
         </div>
+      </div>
 
-        {/* Typed-path fallback (browser, no native dialog) */}
-        {pathPrompt && (
-          <div className="flex items-center gap-2 border-t border-border bg-muted/30 px-3 py-2">
-            <input
-              autoFocus
-              value={pathInput}
-              onChange={(e) => setPathInput(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter') confirmPath(); if (e.key === 'Escape') setPathPrompt(null) }}
-              placeholder={pathPrompt === 'new' ? 'Absolute path for the new project folder…' : 'Absolute path of the project folder…'}
-              className="flex-1 rounded-md border border-border bg-background px-3 py-1.5 text-xs font-mono focus:outline-none focus:ring-1 focus:ring-primary"
-            />
-            <button onClick={confirmPath} className="rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-85">{pathPrompt === 'new' ? 'Create' : 'Open'}</button>
-            <button onClick={() => setPathPrompt(null)} className="rounded-md p-1.5 text-muted-foreground hover:text-foreground"><X size={14} /></button>
+      {/* Project list — fills the available height */}
+      <div className="flex-1 min-h-0 overflow-y-auto p-2">
+        <p className="px-2 pb-1.5 pt-1 text-[10px] font-bold uppercase tracking-widest text-muted-foreground">Projects</p>
+        {entries.length === 0 ? (
+          <div className="px-2 py-6 text-center text-sm text-muted-foreground">No recent projects. Create or open one below.</div>
+        ) : (
+          <div className="space-y-0.5">
+            {entries.map((p) => (
+              <button
+                key={p.path}
+                onClick={() => setSelected(p.path)}
+                onDoubleClick={() => enter(p.path, 'open')}
+                title={p.path}
+                className={cn(
+                  'group flex w-full items-center gap-2 rounded-lg border-[1.5px] px-3 py-2 text-left text-[13px] transition-all',
+                  selected === p.path
+                    ? 'border-primary/40 bg-primary/10 font-medium text-foreground'
+                    : 'border-transparent text-muted-foreground hover:bg-muted hover:text-foreground',
+                )}
+              >
+                <div className={cn('h-1.5 w-1.5 shrink-0 rounded-full', selected === p.path ? 'bg-primary' : 'bg-border')} />
+                <span className="flex-1 truncate">{p.name}</span>
+                {p.kind === 'temp' && (
+                  <span className={cn('shrink-0 rounded px-[5px] py-[2px] text-[9px] font-bold uppercase tracking-wide', selected === p.path ? 'bg-primary/20 text-primary' : 'bg-muted text-muted-foreground')}>Temp</span>
+                )}
+                {p.kind === 'current' && (
+                  <span className="shrink-0 rounded bg-muted px-[5px] py-[2px] text-[9px] font-bold uppercase tracking-wide text-muted-foreground">Open</span>
+                )}
+                {p.kind === 'recent' && (
+                  <span
+                    role="button"
+                    aria-label={`Remove ${p.name} from recent projects`}
+                    title="Remove from recent (keeps files)"
+                    onClick={(e) => removeRecent(e, p.path)}
+                    className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 transition-all hover:bg-red-500/20 hover:text-red-400 group-hover:opacity-100"
+                  >
+                    <X size={11} />
+                  </span>
+                )}
+              </button>
+            ))}
           </div>
         )}
-
-        {/* Actions */}
-        <div className="flex items-center gap-2 border-t border-border p-3">
-          <button onClick={() => pick('new')} disabled={busy} className="flex flex-1 items-center justify-center gap-2 rounded-lg border border-border bg-muted py-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-card hover:text-foreground disabled:opacity-50">
-            <FolderPlus size={14} /> New…
-          </button>
-          <button onClick={() => pick('open')} disabled={busy} className="flex flex-1 items-center justify-center gap-2 rounded-lg border border-border bg-muted py-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-card hover:text-foreground disabled:opacity-50">
-            <FolderOpen size={14} /> Open…
-          </button>
-          <button onClick={() => selected && enter(selected, 'open')} disabled={busy || !selected} className="rounded-lg bg-primary px-6 py-2 text-sm font-semibold text-primary-foreground transition-all hover:opacity-85 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40">
-            {busy ? 'Opening…' : 'Launch'}
-          </button>
-        </div>
-
-        {error && <div className="border-t border-red-500/30 bg-red-500/10 px-4 py-2 text-xs text-red-300">{error}</div>}
       </div>
+
+      {/* Typed-path fallback (browser, no native dialog) */}
+      {pathPrompt && (
+        <div className="flex items-center gap-2 border-t border-border bg-muted/30 px-2 py-2 shrink-0">
+          <input
+            autoFocus
+            value={pathInput}
+            onChange={(e) => setPathInput(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') confirmPath(); if (e.key === 'Escape') setPathPrompt(null) }}
+            placeholder={pathPrompt === 'new' ? 'Absolute path for the new project folder…' : 'Absolute path of the project folder…'}
+            className="flex-1 rounded-md border border-border bg-background px-3 py-1.5 text-xs font-mono focus:outline-none focus:ring-1 focus:ring-primary"
+          />
+          <button onClick={confirmPath} className="rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-85">{pathPrompt === 'new' ? 'Create' : 'Open'}</button>
+          <button onClick={() => setPathPrompt(null)} className="rounded-md p-1.5 text-muted-foreground hover:text-foreground"><X size={14} /></button>
+        </div>
+      )}
+
+      {/* Actions */}
+      <div className="flex items-center gap-2 border-t border-border p-2 shrink-0">
+        <button onClick={() => pick('new')} disabled={busy} className="flex flex-1 items-center justify-center gap-2 rounded-lg border border-border bg-muted py-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-card hover:text-foreground disabled:opacity-50">
+          <FolderPlus size={14} /> New…
+        </button>
+        <button onClick={() => pick('open')} disabled={busy} className="flex flex-1 items-center justify-center gap-2 rounded-lg border border-border bg-muted py-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-card hover:text-foreground disabled:opacity-50">
+          <FolderOpen size={14} /> Open…
+        </button>
+        <button onClick={() => selected && enter(selected, 'open')} disabled={busy || !selected} className="rounded-lg bg-primary px-6 py-2 text-sm font-semibold text-primary-foreground transition-all hover:opacity-85 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40">
+          {busy ? 'Opening…' : 'Launch'}
+        </button>
+      </div>
+
+      {error && <div className="border-t border-red-500/30 bg-red-500/10 px-4 py-2 text-xs text-red-300 shrink-0">{error}</div>}
     </div>
   )
 }
