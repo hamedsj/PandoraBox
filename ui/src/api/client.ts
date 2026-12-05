@@ -463,6 +463,7 @@ export const api = {
       put<ProjectInfo>('/project', body),
     saveAs: (path: string, name?: string) => post<ProjectInfo>('/project/save-as', { path, name }),
     recent: () => get<RecentProject[]>('/project/recent'),
+    tempPath: () => get<{ path: string }>('/project/temp-path'),
     open: (path: string) => post<ProjectInfo>('/project/open', { path }),
     new: (path: string, name: string) => post<ProjectInfo>('/project/new', { path, name }),
   },

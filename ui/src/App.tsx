@@ -8,6 +8,7 @@ import { ThemeProvider } from '@/components/ThemeProvider'
 // webview's cold-start memory.
 import { HistoryPage } from '@/pages/HistoryPage'
 import { LauncherPage } from '@/pages/LauncherPage'
+import { ProjectLauncher } from '@/pages/ProjectLauncher'
 
 const named = <T extends Record<string, unknown>>(p: Promise<T>, key: keyof T) =>
   p.then((m) => ({ default: m[key] as React.ComponentType }))
@@ -41,6 +42,9 @@ export default function App() {
       <BrowserRouter>
         <Suspense fallback={null}>
           <Routes>
+            {/* Startup project chooser (the native shell opens here). Full-screen,
+                outside the sidebar layout. */}
+            <Route path="/launcher" element={<ProjectLauncher />} />
             <Route element={<MainLayout />}>
               <Route index element={<Navigate to="/history" replace />} />
               <Route path="/history" element={<HistoryPage />} />

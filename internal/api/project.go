@@ -419,3 +419,16 @@ func (s *Server) switchProject(newMgr *proj.Manager, appCfg *proj.AppConfig, w h
 		Converter:    cfg.Converter,
 	})
 }
+
+// getTempProjectPath returns the path of the shared temporary project, so the
+// launcher can offer a "Temporary Project" option without the client needing to
+// know the platform-specific location. Opening this path (POST /project/open)
+// creates the temp project if it does not yet exist.
+func (s *Server) getTempProjectPath(w http.ResponseWriter, r *http.Request) {
+	p, err := proj.TempProjectPath()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"path": p})
+}

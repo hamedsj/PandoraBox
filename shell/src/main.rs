@@ -100,7 +100,9 @@ fn main() -> wry::Result<()> {
     // scope and native dialogs / CLI install can run and resolve the JS promise.
     let proxy = event_loop.create_proxy();
     let webview = WebViewBuilder::new(&window)
-        .with_url(API_BASE)
+        // Open to the project chooser; it switches the backend to the chosen
+        // project and then enters the app (SPA-navigates to /history).
+        .with_url(&format!("{API_BASE}/launcher"))
         .with_initialization_script(bridge::INIT_SCRIPT)
         .with_ipc_handler(move |req| {
             if let Some(call) = bridge::parse(req.body()) {

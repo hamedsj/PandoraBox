@@ -221,6 +221,7 @@ func (s *Server) Handler() http.Handler {
 		r.Post("/tools/{name}", s.callCodeTool)
 		r.Post("/project/save-as", s.projectSaveAs)
 		r.Get("/project/recent", s.getRecentProjects)
+		r.Get("/project/temp-path", s.getTempProjectPath)
 		r.Post("/project/open", s.openProject)
 		r.Post("/project/new", s.newProject)
 
