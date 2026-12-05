@@ -1,4 +1,3 @@
-import { Minus, Square, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 // Custom window chrome for the frameless native shell. The shell hides the OS
@@ -25,36 +24,30 @@ export function startWindowDrag(e: React.MouseEvent) {
   el?.startDrag?.()
 }
 
-/** Minimize / maximize / close buttons. Renders nothing outside the shell. */
+/**
+ * macOS-style traffic-light window controls, left-to-right: close (red),
+ * minimize (yellow), maximize (green). Glyphs appear on hover of the group, as
+ * on macOS. Renders nothing outside the shell.
+ */
 export function WindowControls({ showMaximize = true, className }: { showMaximize?: boolean; className?: string }) {
   const el = shellBridge()
   if (!el) return null
   const stop = (e: React.MouseEvent) => e.stopPropagation()
+  const dot = 'group/light flex h-[12px] w-[12px] items-center justify-center rounded-full active:brightness-90'
+  const glyph = 'text-[9px] font-bold leading-none text-black/55 opacity-0 transition-opacity group-hover/traffic:opacity-100'
   return (
-    <div className={cn('flex items-center gap-1', className)} onMouseDown={stop}>
-      <button
-        aria-label="Minimize"
-        onClick={() => el.minimizeWindow?.()}
-        className="flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-      >
-        <Minus size={13} />
+    <div className={cn('group/traffic flex items-center gap-2', className)} onMouseDown={stop}>
+      <button aria-label="Close" onClick={() => el.closeWindow?.()} className={cn(dot, 'bg-[#ff5f57]')}>
+        <span className={cn(glyph, 'text-[8px]')}>✕</span>
+      </button>
+      <button aria-label="Minimize" onClick={() => el.minimizeWindow?.()} className={cn(dot, 'bg-[#febc2e]')}>
+        <span className={glyph}>−</span>
       </button>
       {showMaximize && (
-        <button
-          aria-label="Maximize"
-          onClick={() => el.maximizeWindow?.()}
-          className="flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-        >
-          <Square size={11} />
+        <button aria-label="Maximize" onClick={() => el.maximizeWindow?.()} className={cn(dot, 'bg-[#28c840]')}>
+          <span className={cn(glyph, 'text-[8px]')}>+</span>
         </button>
       )}
-      <button
-        aria-label="Close"
-        onClick={() => el.closeWindow?.()}
-        className="flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-red-500/90 hover:text-white"
-      >
-        <X size={14} />
-      </button>
     </div>
   )
 }
@@ -70,7 +63,7 @@ export function AppTitleBar() {
     <div
       onMouseDown={startWindowDrag}
       onDoubleClick={() => shellBridge()?.maximizeWindow?.()}
-      className="flex h-8 shrink-0 items-center justify-end border-b border-border bg-card px-2 select-none"
+      className="flex h-8 shrink-0 items-center justify-start border-b border-border bg-card pl-3 pr-2 select-none"
     >
       <WindowControls showMaximize />
     </div>
