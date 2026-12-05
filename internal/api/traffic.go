@@ -16,6 +16,7 @@ func (s *Server) listRequests(w http.ResponseWriter, r *http.Request) {
 	offset, _ := strconv.Atoi(q.Get("offset"))
 	statusMin, _ := strconv.Atoi(q.Get("status_min"))
 	statusMax, _ := strconv.Atoi(q.Get("status_max"))
+	beforeID, _ := strconv.ParseInt(q.Get("before_id"), 10, 64)
 
 	filter := storage.RequestFilter{
 		Host:      q.Get("host"),
@@ -25,6 +26,7 @@ func (s *Server) listRequests(w http.ResponseWriter, r *http.Request) {
 		StatusMax: statusMax,
 		Limit:     limit,
 		Offset:    offset,
+		BeforeID:  beforeID,
 	}
 
 	requests, total, err := s.getDB().ListRequests(filter)

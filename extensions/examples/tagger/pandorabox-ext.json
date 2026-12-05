@@ -1,0 +1,11 @@
+{
+  "id": "tagger",
+  "name": "Request Tagger (example)",
+  "version": "1.0.0",
+  "description": "Tags every request with X-Pandora-Tag and drops URLs containing 'blockme'.",
+  "hooks": ["on_request"],
+  "permissions": [],
+  "wasm": "tagger.wasm",
+  "timeout_ms": 1000,
+  "enabled": false
+}

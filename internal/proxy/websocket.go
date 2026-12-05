@@ -74,7 +74,7 @@ func (p *Proxy) handleWebSocketUpgrade(
 		return err
 	}
 	captured.ID = reqID
-	p.requestCount.Add(1)
+	p.onCaptured()
 
 	// Dial upstream with HTTP/1.1-only ALPN. WebSocket upgrade is an HTTP/1.1
 	// mechanism — if the server negotiates h2 via ALPN the upgrade framing breaks.

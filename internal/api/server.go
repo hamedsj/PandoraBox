@@ -5,7 +5,9 @@ import (
 	"context"
 	"io/fs"
 	"net/http"
+	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -13,6 +15,7 @@ import (
 	"github.com/hamedsj5/pandorabox/internal/collaborator"
 	"github.com/hamedsj5/pandorabox/internal/config"
 	"github.com/hamedsj5/pandorabox/internal/events"
+	"github.com/hamedsj5/pandorabox/internal/ext"
 	"github.com/hamedsj5/pandorabox/internal/intruder"
 	mcpsrv "github.com/hamedsj5/pandorabox/internal/mcp"
 	"github.com/hamedsj5/pandorabox/internal/project"
@@ -47,6 +50,7 @@ type Server struct {
 
 	intruderMgr     *intruder.Manager
 	collaboratorMgr *collaborator.Manager
+	extMgr          *ext.Manager
 
 	projectMu sync.RWMutex
 	project   *project.Manager
@@ -61,6 +65,14 @@ type Server struct {
 
 func NewServer(cfg *config.Config, db *storage.DB, bus *events.Bus, p *proxy.Proxy, intercept *proxy.InterceptQueue, authority *ca.CA) *Server {
 	p.SetMiddlewareBus(bus)
+	extMgr := ext.NewManager(func(id, text string) {
+		bus.Publish(events.Event{Type: events.EventConsoleOutput, Data: events.ConsoleOutputData{
+			Source:    "middleware",
+			Text:      "[ext:" + id + "] " + text,
+			Timestamp: time.Now().UTC().Format(time.RFC3339Nano),
+		}})
+	})
+	p.SetExtensionManager(extMgr)
 	return &Server{
 		cfg:             cfg,
 		db:              db,
@@ -71,6 +83,7 @@ func NewServer(cfg *config.Config, db *storage.DB, bus *events.Bus, p *proxy.Pro
 		hub:             NewHub(bus),
 		intruderMgr:     intruder.NewManager(p, bus),
 		collaboratorMgr: collaborator.NewManager(bus),
+		extMgr:          extMgr,
 	}
 }
 
@@ -84,6 +97,12 @@ func (s *Server) SetProject(mgr *project.Manager, appCfg *project.AppConfig) {
 	s.project = mgr
 	s.appCfg = appCfg
 	s.projectMu.Unlock()
+
+	// Load this project's extensions (from <project>/extensions). Best-effort:
+	// a missing dir or a bad extension must never block a project switch.
+	if s.extMgr != nil && mgr != nil {
+		_ = s.extMgr.LoadDir(filepath.Join(mgr.Path(), "extensions"))
+	}
 }
 
 // SetTeamClient attaches a running team client to the API server.
@@ -232,6 +251,11 @@ func (s *Server) Handler() http.Handler {
 		r.Post("/admin/members/{user_id}/kick", s.adminKickMember)
 		r.Put("/admin/config", s.adminUpdateConfig)
 		r.Post("/admin/password", s.adminSetPassword)
+		// Extensions (WASM plugin runtime)
+		r.Get("/extensions", s.listExtensions)
+		r.Post("/extensions/reload", s.reloadExtensions)
+		r.Post("/extensions/{id}/toggle", s.toggleExtension)
+
 		r.Get("/admin/project/export", s.adminExportProject)
 		r.Post("/admin/server/restart", s.adminRestartServer)
 		r.Post("/admin/project/migrate", s.adminMigrateData)

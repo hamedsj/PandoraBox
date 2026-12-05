@@ -1,4 +1,4 @@
-.PHONY: build dev dev-backend dev-ui electron electron-mac electron-mac-arm64 electron-win electron-win-x64 electron-linux electron-linux-x64 electron-all electron-all-64 test lint clean install \
+.PHONY: build dev dev-backend dev-ui electron electron-mac electron-mac-arm64 electron-win electron-win-x64 electron-linux electron-linux-x64 electron-all electron-all-64 test lint clean install rust-build rust-dev desktop-dist desktop-bundle-mac \
         go-build-mac go-build-mac-arm64 go-build-win go-build-win-x64 go-build-linux go-build-linux-x64
 
 # Build the Go binary + embed the React UI (web mode)
@@ -97,6 +97,30 @@ electron: build
 	cd ui && npm run electron:build
 
 # ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# Native Rust desktop GUI (v2.0 — replaces the Electron shell).
+# The Rust app spawns the Go binary as a sidecar, so bin/pandorabox must
+# exist first. `make build` produces it (its dist embed is still required
+# for `go build` to succeed).
+# ---------------------------------------------------------------------------
+rust-build: build
+	cd desktop && cargo build --release
+
+rust-dev: build
+	cd desktop && cargo run
+
+# Build a runnable unbundled pair: Rust GUI release + Go sidecar beside it.
+# resolve_binary() finds the sidecar next to the executable.
+desktop-dist: build
+	cd desktop && cargo build --release
+	cp bin/pandorabox desktop/target/release/pandorabox
+	@echo "built desktop/target/release/pandorabox-desktop (+ sidecar)"
+
+# macOS .app via cargo-bundle (install: cargo install cargo-bundle).
+# No code signing — the user signs/notarizes separately if desired.
+desktop-bundle-mac: build
+	cd desktop && cargo bundle --release
 
 test:
 	go test ./...

@@ -1,0 +1,52 @@
+[package]
+name = "pandorabox-desktop"
+version = "2.0.0"
+edition = "2021"
+rust-version = "1.84"
+description = "Native Rust desktop GUI for PandoraBox (replaces the Electron shell)"
+license = "Apache-2.0"
+publish = false
+
+[[bin]]
+name = "pandorabox-desktop"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { version = "0.29", default-features = true }
+egui = "0.29"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+log = "0.4"
+env_logger = "0.11"
+ctrlc = { version = "3.5.4", features = ["termination"] }
+egui_extras = { version = "0.29", default-features = false }
+tungstenite = { version = "0.24", default-features = false, features = ["handshake"] }
+base64 = "0.22"
+url = "2"
+tray-icon = "0.19"
+egui-phosphor = "0.7"
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+# Make this crate its own workspace root so we can opt into the MSRV-aware
+# dependency resolver (stabilized in Rust 1.84). This keeps transitive crate
+# versions within our toolchain's reach instead of pulling edition-2024 crates.
+[workspace]
+resolver = "3"
+
+# cargo-bundle metadata (macOS .app / Linux / Windows). Code signing and
+# auto-update are intentionally out of scope. Install cargo-bundle to use:
+#   cargo install cargo-bundle
+# then `make desktop-bundle-mac` (see Makefile). The Go sidecar binary is
+# bundled as a resource and found at runtime next to / in Resources of the exe.
+[package.metadata.bundle]
+name = "PandoraBox"
+identifier = "com.pandorabox.app"
+category = "public.app-category.developer-tools"
+short_description = "Programmable MITM proxy"
+resources = ["../bin/pandorabox"]
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true

@@ -14,6 +14,7 @@ import (
 	"github.com/hamedsj5/pandorabox/internal/ca"
 	"github.com/hamedsj5/pandorabox/internal/config"
 	"github.com/hamedsj5/pandorabox/internal/events"
+	"github.com/hamedsj5/pandorabox/internal/ext"
 	proj "github.com/hamedsj5/pandorabox/internal/project"
 	"github.com/hamedsj5/pandorabox/internal/storage"
 )
@@ -45,6 +46,9 @@ type Proxy struct {
 	mwMu     sync.RWMutex
 	mwRunner *MiddlewareRunner
 
+	extMu  sync.RWMutex
+	extMgr *ext.Manager // WASM extension runtime; nil = none loaded
+
 	// clientHello maps a target hostname to the raw TLS ClientHello record the
 	// real browser sent for it. The upstream dialer replays this exact
 	// fingerprint (JA3/JA4) so the proxy is indistinguishable from whatever
@@ -52,6 +56,7 @@ type Proxy struct {
 	clientHello sync.Map // string -> []byte
 
 	requestCount atomic.Int64
+	retentionMax atomic.Int64 // cap on loose history rows; 0 = unlimited
 }
 
 // storeClientHello records the raw ClientHello record the browser sent for host.
@@ -72,7 +77,7 @@ func (p *Proxy) clientHelloFor(host string) []byte {
 }
 
 func New(cfg *config.Config, db *storage.DB, authority *ca.CA, bus *events.Bus, intercept *InterceptQueue) *Proxy {
-	return &Proxy{
+	p := &Proxy{
 		cfg:       cfg,
 		db:        db,
 		ca:        authority,
@@ -82,6 +87,58 @@ func New(cfg *config.Config, db *storage.DB, authority *ca.CA, bus *events.Bus, 
 		scope:     &ScopeChecker{},
 		mwRunner:  NewMiddlewareRunner(),
 	}
+	p.retentionMax.Store(defaultRetentionMax)
+	return p
+}
+
+// Retention / disk-reclaim tuning (Phase D).
+const (
+	// defaultRetentionMax caps loose (non-organized) history rows per project.
+	// Organized requests are never evicted. Set to 0 via SetRetentionMax to
+	// disable trimming.
+	defaultRetentionMax = 50000
+	// retentionSweepInterval: run a sweep once every this many captures, so the
+	// cap is enforced cheaply rather than on every request.
+	retentionSweepInterval = 1000
+	// defaultWSFrameCap: keep at most this many frames per WebSocket session.
+	defaultWSFrameCap = 5000
+)
+
+// SetRetentionMax sets the cap on loose history rows (0 = unlimited).
+func (p *Proxy) SetRetentionMax(max int) { p.retentionMax.Store(int64(max)) }
+
+// SetExtensionManager installs (or clears) the WASM extension runtime.
+func (p *Proxy) SetExtensionManager(m *ext.Manager) {
+	p.extMu.Lock()
+	p.extMgr = m
+	p.extMu.Unlock()
+}
+
+func (p *Proxy) getExtManager() *ext.Manager {
+	p.extMu.RLock()
+	defer p.extMu.RUnlock()
+	return p.extMgr
+}
+
+// onCaptured records a capture and, periodically, trims history / WS frames and
+// reclaims disk so a long session stays bounded. Called wherever a request is
+// persisted, in place of a bare requestCount increment.
+func (p *Proxy) onCaptured() {
+	n := p.requestCount.Add(1)
+	max := p.retentionMax.Load()
+	if max <= 0 || n%retentionSweepInterval != 0 {
+		return
+	}
+	db := p.getDB()
+	if db == nil {
+		return
+	}
+	if _, err := db.EnforceRetention(int(max)); err != nil {
+		slog.Warn("retention sweep", "err", err)
+		return
+	}
+	_ = db.EnforceWSFrameCap(defaultWSFrameCap)
+	_ = db.IncrementalVacuum()
 }
 
 func (p *Proxy) SetScope(cfg proj.ScopeConfig) {

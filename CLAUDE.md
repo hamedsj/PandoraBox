@@ -65,6 +65,16 @@ When an upstream request fails inside the MITM loop, use `continue` (not `return
 - `github.com/mark3labs/mcp-go` — legacy MCP compatibility server
 - `github.com/spf13/cobra` — CLI subcommands
 - `modernc.org/sqlite` — Pure Go SQLite (no CGo, single-binary)
+- `github.com/tetratelabs/wazero` — Pure Go WASM runtime for the extension sandbox (`internal/ext`)
+
+## Storage internals (v2.x structural work)
+- Request/response bodies + request raw are stored **content-addressed** in a `blobs` table (sha256 dedup); rows hold `body_hash`/`raw_hash`, not inline bytes. Readers resolve via `resolveBody` (hash → blob, else legacy inline). `ListRequests` is near-metadata (keeps request body via a `blobs` join; no response body) and supports keyset paging (`before_id`). Migration "v5" (`migrateBlobsV5`) backfills existing rows idempotently. Deletes run `gcBlobs`.
+- WS events are leaned for browsers at the hub edge (`internal/api/ws.go` `leanForBrowser`): `request.captured`/`response.received` drop response body + raw. The bus event stays full so team-sync still relays bodies.
+- Large (>8 MiB)/SSE responses stream (`internal/proxy/stream.go`) **only when no transform is active** (`transformActive`: rules/middleware/response-intercept/response-extension). Never change that gate without preserving the buffered path for transforms.
+- Retention sweep + `auto_vacuum=INCREMENTAL` bound project size (`internal/storage/retention.go`, `proxy.onCaptured`).
+
+## Extensions (`internal/ext`)
+Sandboxed WASM plugins (wazero + WASI). Stdio JSON ABI (packet in / decision out), capability-gated (no FS/net/env unless manifest grants `clock`/`random`). Loaded per project from `<project>/extensions/`. Hooks run in `roundTrip` after match-replace/middleware. See `extensions/README.md`.
 
 ## UI dependencies
 - React 19, React Router v7, Tailwind CSS 3
@@ -73,6 +83,26 @@ When an upstream request fails inside the MITM loop, use `continue` (not `return
 - Zustand v5 (state management, with `persist` for theme)
 - Radix UI (accessible primitives)
 - Electron 36 + electron-builder 26
+
+## Native desktop GUI (v2.0, `desktop/`)
+
+As of v2.0 the Electron shell is being replaced by a **native Rust GUI** in
+`desktop/` (egui/eframe). It spawns the Go `pandorabox serve` binary as a
+sidecar and is a pure REST + WebSocket client of it — the Go backend is
+unchanged. See `desktop/README.md` for architecture.
+
+- Build/run: `make rust-dev` (builds the Go binary first, then runs the GUI).
+  Release pair: `make desktop-dist`. macOS bundle: `make desktop-bundle-mac`.
+- Pinned to Rust 1.84-compatible crates via the MSRV-aware resolver
+  (`resolver = "3"`); `egui_extras` is used with `default-features = false` to
+  avoid an edition-2024 transitive dep (`mime_guess2`). Upgrading the toolchain
+  removes these constraints.
+- The GUI owns all state on the UI thread; background work uses the
+  `App::spawn` job pattern (worker returns a `FnOnce(&mut App)` applied next
+  frame). No new backend endpoints were added — if a page needs data, it uses
+  an existing `/api/*` route.
+- Electron (`ui/electron/`) is still present and must not be deleted until the
+  native app reaches visual parity. Do not add features to Electron.
 
 ## Agent CLI notes
 

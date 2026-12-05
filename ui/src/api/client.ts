@@ -256,6 +256,16 @@ export interface Response {
   timestamp: string
 }
 
+export interface Extension {
+  id: string
+  name: string
+  version: string
+  description?: string
+  hooks: string[]
+  permissions?: string[]
+  enabled: boolean
+}
+
 export interface Replay {
   id: number
   origin_request_id: number | null
@@ -364,14 +374,45 @@ export const api = {
       status_max?: number
       limit?: number
       offset?: number
+      before_id?: number
     }) => get<{ requests: Request[]; total: number }>('/requests', params as Record<string, string | number>),
     get: (id: number) => get<Request>(`/requests/${id}`),
+    // Server-side body search over decoded request/response bodies in SQLite.
+    // Used by the History search when a body scope is active, since bodies are
+    // no longer held in the in-memory list.
+    grep: (params: {
+      q: string
+      scope?: 'request' | 'response' | 'both'
+      regex?: boolean
+      case?: boolean
+      host?: string
+      method?: string
+      limit?: number
+    }) => {
+      const query: Record<string, string | number> = { q: params.q }
+      if (params.scope) query.scope = params.scope
+      if (params.regex) query.regex = 'true'
+      if (params.case) query.case = 'true'
+      if (params.host) query.host = params.host
+      if (params.method) query.method = params.method
+      if (params.limit) query.limit = params.limit
+      return get<{ count: number; matches: Array<{ id: number; where: string; snippet: string }> }>(
+        '/requests/grep',
+        query,
+      )
+    },
     delete: (id: number) => del(`/requests/${id}`),
     updateTags: (id: number, tags: string[]) => put<Request>(`/requests/${id}/tags`, { tags }),
     deleteBulk: (ids: number[]) => post<{ success: boolean; deleted_ids: number[] }>('/requests/delete-bulk', { ids }),
     clear: () => post<{ success: boolean }>('/requests/clear'),
     wsFrames: (id: number) =>
       get<{ session: WebSocketSession | null; frames: WebSocketFrame[] | null }>(`/requests/${id}/ws-frames`),
+  },
+  extensions: {
+    list: () => get<{ extensions: Extension[] }>('/extensions'),
+    reload: () => post<{ extensions: Extension[] }>('/extensions/reload'),
+    toggle: (id: string, enabled: boolean) =>
+      post<{ id: string; enabled: boolean }>(`/extensions/${id}/toggle`, { enabled }),
   },
   intercept: {
     queue: () => get<{ queue: InterceptQueueItem[] }>('/intercept/queue'),

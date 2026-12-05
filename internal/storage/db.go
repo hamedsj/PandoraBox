@@ -30,6 +30,14 @@ func Open(path string) (*DB, error) {
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
 
+	// Incremental auto-vacuum lets deletes reclaim disk via PRAGMA
+	// incremental_vacuum instead of a full (blocking) VACUUM. It only takes
+	// effect on a database that is still empty, so new projects get it; existing
+	// projects keep their current mode until Compact() runs a one-time VACUUM.
+	if _, err := db.Exec(`PRAGMA auto_vacuum=INCREMENTAL`); err != nil {
+		return nil, err
+	}
+
 	// WAL mode for concurrent access
 	if _, err := db.Exec(`PRAGMA journal_mode=WAL`); err != nil {
 		return nil, err
@@ -134,6 +142,12 @@ CREATE TABLE IF NOT EXISTS websocket_frames (
     timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_ws_frames_session ON websocket_frames(session_id);
+
+CREATE TABLE IF NOT EXISTS blobs (
+    hash TEXT PRIMARY KEY,   -- sha256 hex of the wire body bytes
+    data BLOB NOT NULL,
+    size INTEGER NOT NULL
+);
 `
 	if _, err := db.Exec(schema); err != nil {
 		return err
@@ -179,7 +193,162 @@ CREATE TABLE IF NOT EXISTS organizer_items (
 		return fmt.Errorf("replays inline migration: %w", err)
 	}
 
+	// v5 migration: move request/response bodies out of their rows into the
+	// content-addressed `blobs` table so identical payloads are stored once.
+	if err := migrateBlobsV5(db); err != nil {
+		return fmt.Errorf("blobs v5 migration: %w", err)
+	}
+
 	return nil
+}
+
+// migrateBlobsV5 adds the body_hash/raw_hash columns and backfills existing
+// request/response bodies into the content-addressed `blobs` table, nulling the
+// old inline columns so their space is reclaimed on the next vacuum. Idempotent:
+// each row is touched once (guarded by `<col>_hash IS NULL AND <col> IS NOT NULL`),
+// so re-running after a crash resumes where it stopped.
+func migrateBlobsV5(db *sql.DB) error {
+	// Add the hash columns if missing. ALTER errors if the column exists; the
+	// columnExists guard keeps this idempotent and quiet.
+	if !columnExists(db, "requests", "body_hash") {
+		if _, err := db.Exec(`ALTER TABLE requests ADD COLUMN body_hash TEXT`); err != nil {
+			return err
+		}
+	}
+	if !columnExists(db, "requests", "raw_hash") {
+		if _, err := db.Exec(`ALTER TABLE requests ADD COLUMN raw_hash TEXT`); err != nil {
+			return err
+		}
+	}
+	if !columnExists(db, "responses", "body_hash") {
+		if _, err := db.Exec(`ALTER TABLE responses ADD COLUMN body_hash TEXT`); err != nil {
+			return err
+		}
+	}
+
+	// Backfill requests (body + raw) in bounded batches so a huge existing DB
+	// never loads wholesale into memory. A single shared connection cannot hold
+	// an open rows iterator and Exec at once, so each batch is read fully, closed,
+	// then written.
+	for {
+		type row struct {
+			id        int64
+			body, raw []byte
+		}
+		var batch []row
+		rows, err := db.Query(`
+			SELECT id, body, raw FROM requests
+			 WHERE (body_hash IS NULL AND body IS NOT NULL)
+			    OR (raw_hash  IS NULL AND raw  IS NOT NULL)
+			 LIMIT 500`)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var r row
+			if err := rows.Scan(&r.id, &r.body, &r.raw); err != nil {
+				rows.Close()
+				return err
+			}
+			batch = append(batch, r)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if len(batch) == 0 {
+			break
+		}
+		tx, err := db.Begin()
+		if err != nil {
+			return err
+		}
+		for _, r := range batch {
+			bh, err := putBlob(tx, r.body)
+			if err != nil {
+				tx.Rollback()
+				return err
+			}
+			rh, err := putBlob(tx, r.raw)
+			if err != nil {
+				tx.Rollback()
+				return err
+			}
+			if _, err := tx.Exec(
+				`UPDATE requests SET body_hash = ?, raw_hash = ?, body = NULL, raw = NULL WHERE id = ?`,
+				nullIfEmpty(bh), nullIfEmpty(rh), r.id,
+			); err != nil {
+				tx.Rollback()
+				return err
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+	}
+
+	// Backfill responses (body only — responses.raw is unused by the live path).
+	for {
+		type row struct {
+			id   int64
+			body []byte
+		}
+		var batch []row
+		rows, err := db.Query(`
+			SELECT id, body FROM responses
+			 WHERE body_hash IS NULL AND body IS NOT NULL
+			 LIMIT 500`)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var r row
+			if err := rows.Scan(&r.id, &r.body); err != nil {
+				rows.Close()
+				return err
+			}
+			batch = append(batch, r)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if len(batch) == 0 {
+			break
+		}
+		tx, err := db.Begin()
+		if err != nil {
+			return err
+		}
+		for _, r := range batch {
+			bh, err := putBlob(tx, r.body)
+			if err != nil {
+				tx.Rollback()
+				return err
+			}
+			if _, err := tx.Exec(
+				`UPDATE responses SET body_hash = ?, body = NULL WHERE id = ?`,
+				nullIfEmpty(bh), r.id,
+			); err != nil {
+				tx.Rollback()
+				return err
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// nullIfEmpty maps an empty hash to a SQL NULL so a missing body stays NULL
+// rather than becoming an empty string (which would read back as "has a body").
+func nullIfEmpty(s string) interface{} {
+	if s == "" {
+		return nil
+	}
+	return s
 }
 
 // migrateReplaysInline rebuilds the replays table to store the request and

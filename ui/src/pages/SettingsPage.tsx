@@ -6,7 +6,8 @@ import { useProxyStore } from '@/store/proxy'
 import { TeamSettings } from '@/components/settings/TeamSettings'
 import { shortcutDefinitions, type ShortcutActionId } from '@/shortcuts/actions'
 import { eventToShortcut, formatShortcut } from '@/lib/shortcuts'
-import { Download, Sun, Moon, Palette, Type, Check, Shield, Server, Globe, LayoutDashboard, Keyboard, RotateCcw, Bot, Users } from 'lucide-react'
+import { Download, Sun, Moon, Palette, Type, Check, Shield, Server, Globe, LayoutDashboard, Keyboard, RotateCcw, Bot, Users, Blocks } from 'lucide-react'
+import type { Extension } from '@/api/client'
 import { cn } from '@/lib/utils'
 import { copyText } from '@/lib/clipboard'
 import { useState, useEffect } from 'react'
@@ -52,7 +53,7 @@ const status = {
   message: "OK"
 };`
 
-type SettingsTab = 'appearance' | 'shortcuts' | 'certificate' | 'proxy' | 'mcp' | 'team'
+type SettingsTab = 'appearance' | 'shortcuts' | 'certificate' | 'proxy' | 'mcp' | 'extensions' | 'team'
 
 const SKILL_INSTALL_PROMPT = 'Clone https://github.com/hamedsj/PandoraBox.git (or just the skills/pandorabox-cli folder) into /tmp, install the PandoraBox CLI skill from skills/pandorabox-cli into your skills directory, then remove the cloned folder from /tmp.'
 
@@ -284,6 +285,12 @@ export function SettingsPage() {
           label="Agent CLI"
           active={activeTab === 'mcp'}
           onClick={() => setActiveTab('mcp')}
+        />
+        <TabButton
+          icon={Blocks}
+          label="Extensions"
+          active={activeTab === 'extensions'}
+          onClick={() => setActiveTab('extensions')}
         />
         <TabButton
           icon={Users}
@@ -1016,9 +1023,111 @@ pandorabox intercept queue`}
         </section>
       )}
 
+      {/* Extensions Tab */}
+      {activeTab === 'extensions' && <ExtensionsSettings />}
+
       {/* Team Tab */}
       {activeTab === 'team' && <TeamSettings />}
     </div>
+  )
+}
+
+function ExtensionsSettings() {
+  const [extensions, setExtensions] = useState<Extension[] | null>(null)
+  const [pending, setPending] = useState<string | null>(null)
+
+  const load = () => api.extensions.list().then((r) => setExtensions(r.extensions)).catch(() => setExtensions([]))
+  useEffect(() => { load() }, [])
+
+  async function toggle(ext: Extension) {
+    setPending(ext.id)
+    try {
+      await api.extensions.toggle(ext.id, !ext.enabled)
+      setExtensions((prev) => prev?.map((e) => (e.id === ext.id ? { ...e, enabled: !e.enabled } : e)) ?? null)
+      toast.success(`${ext.name} ${ext.enabled ? 'disabled' : 'enabled'}`)
+    } catch {
+      toast.error('Could not update extension')
+    } finally {
+      setPending(null)
+    }
+  }
+
+  async function reload() {
+    try {
+      const r = await api.extensions.reload()
+      setExtensions(r.extensions)
+      toast.success('Extensions reloaded')
+    } catch {
+      toast.error('Reload failed')
+    }
+  }
+
+  return (
+    <section className="bg-card rounded-lg border border-border p-5 space-y-4">
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <Blocks className="w-4 h-4" />
+          <h2 className="text-sm font-medium">Extensions</h2>
+        </div>
+        <button
+          onClick={reload}
+          className="text-xs text-muted-foreground hover:text-foreground inline-flex items-center gap-1.5"
+          title="Rescan the project's extensions folder"
+        >
+          <RotateCcw size={12} /> Reload
+        </button>
+      </div>
+      <p className="text-sm text-muted-foreground">
+        Sandboxed WASM plugins from this project's <code className="font-mono">extensions/</code> folder. Each runs in an
+        isolated runtime with no filesystem, network, or environment access unless its manifest requests it, and can
+        inspect, modify, or drop requests and responses.
+      </p>
+
+      {extensions === null ? (
+        <div className="text-sm text-muted-foreground">Loading…</div>
+      ) : extensions.length === 0 ? (
+        <div className="rounded-xl border border-border bg-background/50 px-4 py-6 text-center text-sm text-muted-foreground">
+          No extensions found. Drop a folder with a <code className="font-mono">pandorabox-ext.json</code> and a
+          <code className="font-mono"> .wasm</code> into the project's <code className="font-mono">extensions/</code> directory, then Reload.
+        </div>
+      ) : (
+        <div className="space-y-2">
+          {extensions.map((ext) => (
+            <div key={ext.id} className="flex items-start justify-between gap-4 rounded-xl border border-border bg-background/50 p-4">
+              <div className="min-w-0 space-y-1">
+                <div className="flex items-center gap-2">
+                  <span className="text-sm font-medium text-foreground truncate">{ext.name}</span>
+                  <span className="text-[11px] font-mono text-muted-foreground">v{ext.version}</span>
+                </div>
+                {ext.description && <p className="text-xs text-muted-foreground">{ext.description}</p>}
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {ext.hooks.map((h) => (
+                    <span key={h} className="rounded-full border border-border bg-background px-2 py-0.5 text-[10px] font-mono text-muted-foreground">{h}</span>
+                  ))}
+                  {(ext.permissions ?? []).map((p) => (
+                    <span key={p} className="rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 text-[10px] font-mono text-primary">{p}</span>
+                  ))}
+                </div>
+              </div>
+              <button
+                onClick={() => toggle(ext)}
+                disabled={pending === ext.id}
+                className={cn(
+                  'shrink-0 inline-flex items-center gap-2 rounded-xl border px-4 py-2 text-sm font-medium transition-all',
+                  pending === ext.id
+                    ? 'opacity-50 cursor-not-allowed border-border text-muted-foreground'
+                    : ext.enabled
+                      ? 'border-primary/40 bg-primary/12 text-primary hover:bg-primary/20'
+                      : 'border-border text-muted-foreground hover:bg-muted hover:text-foreground'
+                )}
+              >
+                {ext.enabled ? 'Enabled' : 'Disabled'}
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
   )
 }
 

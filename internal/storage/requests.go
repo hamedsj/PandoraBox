@@ -17,6 +17,11 @@ type RequestFilter struct {
 	ContentType string // substring match against response Content-Type header
 	Limit       int
 	Offset      int
+	// BeforeID enables keyset pagination: when > 0 the page returns rows with
+	// id < BeforeID, ordered by id DESC (newest first), and Offset is ignored.
+	// This stays fast on large projects where a deep OFFSET would scan every
+	// skipped row.
+	BeforeID int64
 }
 
 // buildRequestsWhere constructs the WHERE clause and args shared by ListRequests
@@ -61,11 +66,21 @@ func buildRequestsWhere(f RequestFilter) (string, []interface{}) {
 }
 
 func (db *DB) SaveRequest(r *Request) (int64, error) {
+	// Store the body and raw wire bytes content-addressed in `blobs`; the row
+	// keeps only their hashes. The inline body/raw columns stay NULL on new rows.
+	bodyHash, err := putBlob(db, r.Body)
+	if err != nil {
+		return 0, err
+	}
+	rawHash, err := putBlob(db, r.Raw)
+	if err != nil {
+		return 0, err
+	}
 	res, err := db.Exec(
-		`INSERT INTO requests (method, scheme, host, path, query, headers, body, raw, tags, user_id)
+		`INSERT INTO requests (method, scheme, host, path, query, headers, body_hash, raw_hash, tags, user_id)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		r.Method, r.Scheme, r.Host, r.Path, r.Query,
-		r.Headers, r.Body, r.Raw, r.Tags, r.UserID,
+		r.Headers, nullIfEmpty(bodyHash), nullIfEmpty(rawHash), r.Tags, r.UserID,
 	)
 	if err != nil {
 		return 0, err
@@ -74,11 +89,15 @@ func (db *DB) SaveRequest(r *Request) (int64, error) {
 }
 
 func (db *DB) SaveResponse(resp *Response) (int64, error) {
+	bodyHash, err := putBlob(db, resp.Body)
+	if err != nil {
+		return 0, err
+	}
 	res, err := db.Exec(
-		`INSERT INTO responses (request_id, status_code, status_text, headers, body, raw, duration_ms, size_bytes)
+		`INSERT INTO responses (request_id, status_code, status_text, headers, body_hash, raw, duration_ms, size_bytes)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 		resp.RequestID, resp.StatusCode, resp.StatusText, resp.Headers,
-		resp.Body, resp.Raw, resp.DurationMs, resp.SizeBytes,
+		nullIfEmpty(bodyHash), resp.Raw, resp.DurationMs, resp.SizeBytes,
 	)
 	if err != nil {
 		return 0, err
@@ -88,15 +107,23 @@ func (db *DB) SaveResponse(resp *Response) (int64, error) {
 
 func (db *DB) GetRequest(id int64) (*Request, error) {
 	r := &Request{}
+	var bodyHash, rawHash sql.NullString
+	var inlineBody, inlineRaw []byte
 	err := db.QueryRow(
-		`SELECT id, method, scheme, host, path, query, headers, body, raw, timestamp, tags, user_id
+		`SELECT id, method, scheme, host, path, query, headers, body, raw, body_hash, raw_hash, timestamp, tags, user_id
 		 FROM requests WHERE id = ?`, id,
 	).Scan(&r.ID, &r.Method, &r.Scheme, &r.Host, &r.Path,
-		&r.Query, &r.Headers, &r.Body, &r.Raw, &r.Timestamp, &r.Tags, &r.UserID)
+		&r.Query, &r.Headers, &inlineBody, &inlineRaw, &bodyHash, &rawHash, &r.Timestamp, &r.Tags, &r.UserID)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
 	if err != nil {
+		return nil, err
+	}
+	if r.Body, err = db.resolveBody(bodyHash.String, inlineBody); err != nil {
+		return nil, err
+	}
+	if r.Raw, err = db.resolveBody(rawHash.String, inlineRaw); err != nil {
 		return nil, err
 	}
 
@@ -110,15 +137,20 @@ func (db *DB) GetRequest(id int64) (*Request, error) {
 
 func (db *DB) GetResponseForRequest(requestID int64) (*Response, error) {
 	resp := &Response{}
+	var bodyHash sql.NullString
+	var inlineBody []byte
 	err := db.QueryRow(
-		`SELECT id, request_id, status_code, status_text, headers, body, raw, duration_ms, size_bytes, timestamp
+		`SELECT id, request_id, status_code, status_text, headers, body, body_hash, raw, duration_ms, size_bytes, timestamp
 		 FROM responses WHERE request_id = ? ORDER BY id DESC LIMIT 1`, requestID,
 	).Scan(&resp.ID, &resp.RequestID, &resp.StatusCode, &resp.StatusText,
-		&resp.Headers, &resp.Body, &resp.Raw, &resp.DurationMs, &resp.SizeBytes, &resp.Timestamp)
+		&resp.Headers, &inlineBody, &bodyHash, &resp.Raw, &resp.DurationMs, &resp.SizeBytes, &resp.Timestamp)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
 	if err != nil {
+		return nil, err
+	}
+	if resp.Body, err = db.resolveBody(bodyHash.String, inlineBody); err != nil {
 		return nil, err
 	}
 	return resp, nil
@@ -141,17 +173,47 @@ func (db *DB) ListRequests(f RequestFilter) ([]*Request, int, error) {
 		return nil, 0, err
 	}
 
-	query := fmt.Sprintf(`
-		SELECT r.id, r.method, r.scheme, r.host, r.path, r.query,
-		       r.headers, r.body, r.timestamp, r.tags, r.user_id,
-		       resp.id, resp.status_code, resp.status_text, resp.duration_ms, resp.size_bytes
-		FROM requests r
-		LEFT JOIN responses resp ON resp.request_id = r.id
-		%s
-		ORDER BY r.timestamp DESC
-		LIMIT ? OFFSET ?`, whereClause)
-
-	args = append(args, f.Limit, f.Offset)
+	// Near-metadata list: the request body is joined inline (it is small and the
+	// Repeater/Intruder/copy actions need it), but the response body/raw — the
+	// real memory hog (JS bundles, images, API payloads) — is deliberately left
+	// out. The inspector re-fetches full response detail (bodies via blobs) by
+	// id when a row is opened, so the list stays proportional to request count,
+	// not response volume. COALESCE falls back to the legacy inline column for
+	// any row not yet moved into `blobs` by the v5 migration.
+	// Keyset pagination (WHERE id < ? ORDER BY id DESC) when BeforeID is set,
+	// else the classic timestamp-ordered OFFSET page (unchanged behavior).
+	var query string
+	if f.BeforeID > 0 {
+		pageWhere := whereClause
+		if pageWhere == "" {
+			pageWhere = "WHERE r.id < ?"
+		} else {
+			pageWhere += " AND r.id < ?"
+		}
+		query = fmt.Sprintf(`
+			SELECT r.id, r.method, r.scheme, r.host, r.path, r.query,
+			       r.headers, COALESCE(rb.data, r.body), r.timestamp, r.tags, r.user_id,
+			       resp.id, resp.status_code, resp.status_text, resp.duration_ms, resp.size_bytes
+			FROM requests r
+			LEFT JOIN responses resp ON resp.request_id = r.id
+			LEFT JOIN blobs rb ON rb.hash = r.body_hash
+			%s
+			ORDER BY r.id DESC
+			LIMIT ?`, pageWhere)
+		args = append(args, f.BeforeID, f.Limit)
+	} else {
+		query = fmt.Sprintf(`
+			SELECT r.id, r.method, r.scheme, r.host, r.path, r.query,
+			       r.headers, COALESCE(rb.data, r.body), r.timestamp, r.tags, r.user_id,
+			       resp.id, resp.status_code, resp.status_text, resp.duration_ms, resp.size_bytes
+			FROM requests r
+			LEFT JOIN responses resp ON resp.request_id = r.id
+			LEFT JOIN blobs rb ON rb.hash = r.body_hash
+			%s
+			ORDER BY r.timestamp DESC
+			LIMIT ? OFFSET ?`, whereClause)
+		args = append(args, f.Limit, f.Offset)
+	}
 	rows, err := db.Query(query, args...)
 	if err != nil {
 		return nil, 0, err
@@ -222,9 +284,9 @@ func (db *DB) ListRequestsForExport(ids []int64, f RequestFilter) ([]*Request, e
 
 	query := fmt.Sprintf(`
 		SELECT r.id, r.method, r.scheme, r.host, r.path, r.query,
-		       r.headers, r.body, r.timestamp, r.tags, r.user_id,
+		       r.headers, r.body, r.body_hash, r.timestamp, r.tags, r.user_id,
 		       resp.id, resp.status_code, resp.status_text,
-		       resp.headers, resp.body, resp.duration_ms, resp.size_bytes
+		       resp.headers, resp.body, resp.body_hash, resp.duration_ms, resp.size_bytes
 		FROM requests r
 		LEFT JOIN responses resp ON resp.request_id = r.id
 		%s
@@ -236,29 +298,40 @@ func (db *DB) ListRequestsForExport(ids []int64, f RequestFilter) ([]*Request, e
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 
+	// Body hashes to resolve after the cursor is closed (a single DB connection
+	// cannot run a blob lookup while this rows iterator is open).
+	type pending struct {
+		reqHash  sql.NullString
+		respHash sql.NullString
+		resp     *Response
+	}
 	var requests []*Request
+	var pend []pending
 	for rows.Next() {
 		r := &Request{}
+		var reqBodyHash sql.NullString
 		var respID sql.NullInt64
 		var statusCode sql.NullInt64
 		var statusText sql.NullString
 		var respHeaders sql.NullString
 		var respBody []byte
+		var respBodyHash sql.NullString
 		var durationMs sql.NullInt64
 		var sizeBytes sql.NullInt64
 		var ts string
 
 		if err := rows.Scan(
 			&r.ID, &r.Method, &r.Scheme, &r.Host, &r.Path, &r.Query,
-			&r.Headers, &r.Body, &ts, &r.Tags, &r.UserID,
+			&r.Headers, &r.Body, &reqBodyHash, &ts, &r.Tags, &r.UserID,
 			&respID, &statusCode, &statusText,
-			&respHeaders, &respBody, &durationMs, &sizeBytes,
+			&respHeaders, &respBody, &respBodyHash, &durationMs, &sizeBytes,
 		); err != nil {
+			rows.Close()
 			return nil, err
 		}
 		r.Timestamp = parseDBTime(ts)
+		p := pending{reqHash: reqBodyHash}
 		if respID.Valid {
 			r.Response = &Response{
 				ID:         respID.Int64,
@@ -270,10 +343,27 @@ func (db *DB) ListRequestsForExport(ids []int64, f RequestFilter) ([]*Request, e
 				DurationMs: durationMs.Int64,
 				SizeBytes:  sizeBytes.Int64,
 			}
+			p.respHash = respBodyHash
+			p.resp = r.Response
 		}
 		requests = append(requests, r)
+		pend = append(pend, p)
 	}
-	return requests, rows.Err()
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i, r := range requests {
+		if r.Body, err = db.resolveBody(pend[i].reqHash.String, r.Body); err != nil {
+			return nil, err
+		}
+		if pend[i].resp != nil {
+			if pend[i].resp.Body, err = db.resolveBody(pend[i].respHash.String, pend[i].resp.Body); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return requests, nil
 }
 
 // ListRequestsWithBodies is like ListRequests but also fetches the full response
@@ -305,9 +395,9 @@ func (db *DB) ListRequestsWithBodies(f RequestFilter) ([]*Request, int, error) {
 
 	query := fmt.Sprintf(`
 		SELECT r.id, r.method, r.scheme, r.host, r.path, r.query,
-		       r.headers, r.body, r.timestamp, r.tags, r.user_id,
+		       r.headers, r.body, r.body_hash, r.timestamp, r.tags, r.user_id,
 		       resp.id, resp.status_code, resp.status_text,
-		       resp.headers, resp.body, resp.duration_ms, resp.size_bytes
+		       resp.headers, resp.body, resp.body_hash, resp.duration_ms, resp.size_bytes
 		FROM requests r
 		LEFT JOIN responses resp ON resp.request_id = r.id
 		%s
@@ -319,22 +409,30 @@ func (db *DB) ListRequestsWithBodies(f RequestFilter) ([]*Request, int, error) {
 	if err != nil {
 		return nil, 0, err
 	}
-	defer rows.Close()
 
+	type pending struct {
+		reqHash  sql.NullString
+		respHash sql.NullString
+		resp     *Response
+	}
 	var requests []*Request
+	var pend []pending
 	for rows.Next() {
 		r := &Request{}
 		resp := &Response{}
 		var ts string
+		var reqBodyHash sql.NullString
 		var respHeaders sql.NullString
 		var respBody []byte
+		var respBodyHash sql.NullString
 
 		if err := rows.Scan(
 			&r.ID, &r.Method, &r.Scheme, &r.Host, &r.Path, &r.Query,
-			&r.Headers, &r.Body, &ts, &r.Tags, &r.UserID,
+			&r.Headers, &r.Body, &reqBodyHash, &ts, &r.Tags, &r.UserID,
 			&resp.ID, &resp.StatusCode, &resp.StatusText,
-			&respHeaders, &respBody, &resp.DurationMs, &resp.SizeBytes,
+			&respHeaders, &respBody, &respBodyHash, &resp.DurationMs, &resp.SizeBytes,
 		); err != nil {
+			rows.Close()
 			return nil, 0, err
 		}
 		r.Timestamp = parseDBTime(ts)
@@ -343,8 +441,21 @@ func (db *DB) ListRequestsWithBodies(f RequestFilter) ([]*Request, int, error) {
 		resp.Body = respBody
 		r.Response = resp
 		requests = append(requests, r)
+		pend = append(pend, pending{reqHash: reqBodyHash, respHash: respBodyHash, resp: resp})
 	}
-	return requests, total, rows.Err()
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	for i, r := range requests {
+		if r.Body, err = db.resolveBody(pend[i].reqHash.String, r.Body); err != nil {
+			return nil, 0, err
+		}
+		if pend[i].resp.Body, err = db.resolveBody(pend[i].respHash.String, pend[i].resp.Body); err != nil {
+			return nil, 0, err
+		}
+	}
+	return requests, total, nil
 }
 
 func (db *DB) DeleteRequest(id int64) error {
@@ -426,6 +537,10 @@ func (db *DB) ClearRequests() error {
 		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM requests`); err != nil {
+		return err
+	}
+	// Every body/raw blob is now orphaned.
+	if _, err := tx.Exec(`DELETE FROM blobs`); err != nil {
 		return err
 	}
 
@@ -519,6 +634,11 @@ func deleteRequestsTx(tx *sql.Tx, ids []int64) error {
 		fmt.Sprintf(`DELETE FROM requests WHERE id IN (%s)`, inClause),
 		args...,
 	); err != nil {
+		return err
+	}
+
+	// Reclaim any body/raw blobs no longer referenced by the surviving rows.
+	if err := gcBlobs(tx); err != nil {
 		return err
 	}
 

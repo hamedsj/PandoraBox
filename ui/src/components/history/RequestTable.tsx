@@ -4,6 +4,7 @@ import { useContextMenu } from '@/hooks/useContextMenu'
 import { useProxyStore } from '@/store/proxy'
 import { useReplayQueueStore } from '@/store/replayQueue'
 import { useRequests } from '@/hooks/useRequests'
+import { useBodySearch } from '@/hooks/useBodySearch'
 import { MethodBadge } from '@/components/common/MethodBadge'
 import { StatusBadge } from '@/components/common/StatusBadge'
 import { ConfirmDialog } from '@/components/common/ConfirmDialog'
@@ -233,9 +234,13 @@ export function RequestTable({
     return result
   }, [sortedRequests, activeProtocol, isTeamActive, userFilter, myUserId])
 
+  // Body-scope search is resolved server-side (bodies are not in the in-memory
+  // list); this is the set of request ids whose body matched the search term.
+  const bodyMatch = useBodySearch(filters)
+
   const filteredRequests = useMemo(
-    () => filterRequests(partitionedRequests, filters, scope),
-    [partitionedRequests, filters, scope],
+    () => filterRequests(partitionedRequests, filters, scope, bodyMatch),
+    [partitionedRequests, filters, scope, bodyMatch],
   )
 
   const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds])
@@ -570,7 +575,7 @@ export function RequestTable({
             {filteredRequests.map((req) => {
               let matchBadge: string | null = null
               if (highlightSpec) {
-                const s = searchMatchScopes(req, filters)
+                const s = searchMatchScopes(req, filters, bodyMatch)
                 const inBody = s.reqBody || s.resBody
                 const inHdr = s.reqHeaders || s.resHeaders
                 if (inBody || inHdr) matchBadge = inBody && inHdr ? 'hdr+body' : inBody ? 'body' : 'headers'

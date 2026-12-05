@@ -137,3 +137,7 @@ plans/
 # Local prompts (not tracked in git)
 prompts/
 .playwright-mcp/
+
+# Rust desktop GUI (v2.0) build artifacts
+desktop/target/
+shell/target/

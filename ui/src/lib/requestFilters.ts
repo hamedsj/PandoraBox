@@ -170,7 +170,7 @@ export interface MatchScopes {
  * the configured search scope. Used to highlight matches and to badge matches
  * that occurred in fields not visible in the table (headers/bodies).
  */
-export function searchMatchScopes(req: Request, filters: RequestFilters): MatchScopes {
+export function searchMatchScopes(req: Request, filters: RequestFilters, bodyMatch?: BodyMatch): MatchScopes {
   const empty: MatchScopes = {
     host: false, path: false, query: false,
     reqHeaders: false, reqBody: false, resHeaders: false, resBody: false,
@@ -183,6 +183,10 @@ export function searchMatchScopes(req: Request, filters: RequestFilters): MatchS
   const test = (field: string, value: string) =>
     scopeEnabled(field) && !!value && matchesSearch(value, filters)
 
+  // res.body matches come from the backend grep set (response bodies are not in
+  // memory); req.body is matched against the kept in-memory request body.
+  const resBodyHit = !!bodyMatch && bodyMatch.ids.has(req.id)
+
   return {
     host: test('host', req.host),
     path: test('path', req.path),
@@ -190,11 +194,25 @@ export function searchMatchScopes(req: Request, filters: RequestFilters): MatchS
     reqHeaders: test('req.headers', fields.reqHeaders),
     reqBody: test('req.body', fields.reqBody),
     resHeaders: test('res.headers', fields.resHeaders),
-    resBody: test('res.body', fields.resBody),
+    resBody: scopeEnabled('res.body') && resBodyHit,
   }
 }
 
-export function filterRequests(requests: Request[], filters: RequestFilters, scope?: ScopeConfig): Request[] {
+/**
+ * Body-search match set from the backend grep endpoint. The in-memory list no
+ * longer holds decoded bodies, so req.body / res.body matches are resolved
+ * server-side; `ids` is the set of request ids whose body matched the current
+ * search term (with its scope/regex/case). `null` means "no body search active"
+ * (or results not yet loaded), in which case body scopes contribute nothing.
+ */
+export type BodyMatch = { ids: Set<number> } | null
+
+export function filterRequests(
+  requests: Request[],
+  filters: RequestFilters,
+  scope?: ScopeConfig,
+  bodyMatch?: BodyMatch,
+): Request[] {
   const showExtensions = splitPatterns(filters.extensionShow)
   const hideExtensions = splitPatterns(filters.extensionHide)
   const showTypes = splitPatterns(filters.contentTypeShow)
@@ -237,9 +255,13 @@ export function filterRequests(requests: Request[], filters: RequestFilters, sco
       if (scopeEnabled('req.headers')) candidates.push(fields.reqHeaders)
       if (scopeEnabled('req.body')) candidates.push(fields.reqBody)
       if (scopeEnabled('res.headers')) candidates.push(fields.resHeaders)
-      if (scopeEnabled('res.body')) candidates.push(fields.resBody)
 
-      const matches = candidates.some((candidate) => candidate && matchesSearch(candidate, filters))
+      // res.body is resolved server-side (response bodies are not in memory): a
+      // row matches that scope iff the backend grep returned its id. req.body is
+      // matched client-side above (the request body is kept in the list).
+      const resBodyMatched = scopeEnabled('res.body') && !!bodyMatch && bodyMatch.ids.has(req.id)
+
+      const matches = resBodyMatched || candidates.some((candidate) => candidate && matchesSearch(candidate, filters))
       if (filters.negativeSearch ? matches : !matches) return false
     }
 

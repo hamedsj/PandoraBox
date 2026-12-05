@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { api } from '@/api/client'
+import type { Request } from '@/api/client'
 import { useProxyStore } from '@/store/proxy'
 
 export function useRequests() {
@@ -18,28 +19,38 @@ export function useRequests() {
     if (!projectPath) return
     let cancelled = false
 
-    async function loadAllRequests() {
+    async function loadRecentRequests() {
+      // Keyset pagination (before_id), newest-first, bounded to the store's
+      // in-memory cap. On a large project this loads only the most recent slice
+      // instead of every row via deep OFFSET scans — faster open, bounded memory.
       const pageSize = 500
+      const maxLoad = 2000
       const params: Record<string, string | number> = {}
       if (host)   params.host   = host
       if (method) params.method = method
 
-      const firstPage = await api.requests.list({ ...params, limit: pageSize, offset: 0 })
-      if (cancelled) return
+      const requests: Request[] = []
+      let beforeId: number | undefined
 
-      const requests = [...(firstPage.requests || [])]
-      const total = firstPage.total || requests.length
-
-      for (let offset = requests.length; offset < total; offset += pageSize) {
-        const page = await api.requests.list({ ...params, limit: pageSize, offset })
+      while (requests.length < maxLoad) {
+        const page = await api.requests.list({
+          ...params,
+          limit: pageSize,
+          ...(beforeId ? { before_id: beforeId } : {}),
+        })
         if (cancelled) return
-        requests.push(...(page.requests || []))
+        const got = page.requests || []
+        if (got.length === 0) break
+        requests.push(...got)
+        // Rows come back id-descending; the last one holds the smallest id.
+        beforeId = got[got.length - 1].id
+        if (got.length < pageSize) break
       }
 
-      if (!cancelled) setRequests(requests)
+      if (!cancelled) setRequests(requests.slice(0, maxLoad))
     }
 
-    loadAllRequests().catch(console.error)
+    loadRecentRequests().catch(console.error)
     return () => { cancelled = true }
   }, [host, method, setRequests, projectPath])
 }

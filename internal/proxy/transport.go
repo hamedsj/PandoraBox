@@ -93,7 +93,7 @@ func (p *Proxy) roundTrip(req *http.Request, scheme string) (*http.Response, *st
 			return nil, nil, err
 		}
 		captured.ID = reqID
-		p.requestCount.Add(1)
+		p.onCaptured()
 
 		p.bus.Publish(events.Event{
 			Type: events.EventInterceptHeld,
@@ -150,6 +150,16 @@ func (p *Proxy) roundTrip(req *http.Request, scheme string) (*http.Response, *st
 			req.ContentLength = int64(len(bodyBytes))
 		}
 	}
+	// Apply extension on_request hooks (WASM sandbox). They run after
+	// match-replace/middleware so an extension sees the already-transformed
+	// request, and can modify it or drop it entirely.
+	if newBody, dropped := p.runRequestExtensions(req, bodyBytes); dropped {
+		return nil, captured, fmt.Errorf("request dropped by extension")
+	} else if newBody != nil {
+		bodyBytes = newBody
+		req.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+		req.ContentLength = int64(len(bodyBytes))
+	}
 	syncCapturedRequest(captured, req, bodyBytes)
 
 	// Prepare request for upstream:
@@ -167,7 +177,7 @@ func (p *Proxy) roundTrip(req *http.Request, scheme string) (*http.Response, *st
 		if captured.ID == 0 {
 			if reqID, saveErr := p.getDB().SaveRequest(captured); saveErr == nil {
 				captured.ID = reqID
-				p.requestCount.Add(1)
+				p.onCaptured()
 				p.bus.Publish(events.Event{Type: events.EventRequestCaptured, Data: captured})
 			}
 		}
@@ -175,6 +185,30 @@ func (p *Proxy) roundTrip(req *http.Request, scheme string) (*http.Response, *st
 	}
 
 	duration := time.Since(start).Milliseconds()
+
+	mwActive := false
+	if mw := p.getMiddlewareRunner(); mw != nil {
+		mwActive = mw.Started()
+	}
+
+	// Streaming fast-path. When no body transform is configured — no
+	// match-replace rules, no Python middleware, no response intercept — a large
+	// or open-ended response is streamed straight through to the client instead
+	// of being buffered whole in memory. This fixes big downloads (constant
+	// memory instead of a multi-hundred-MB spike) and text/event-stream (SSE),
+	// which otherwise buffer forever and never reach the browser.
+	//
+	// Normal-sized responses (Content-Length below maxBufferBytes with a
+	// transform-free config, which is most traffic) still take the buffered path
+	// below, so their behavior and framing are byte-for-byte unchanged. Any
+	// active transform forces the buffered path too, so match-replace/middleware/
+	// intercept semantics are never affected.
+	responseInterceptActive := p.intercept.IsEnabled() &&
+		p.intercept.Matches(req.Host, req.Method, req.URL.Path, InterceptKindResponse)
+	transformActive := len(rules) > 0 || mwActive || responseInterceptActive || p.extResponseHookActive()
+	if !transformActive && shouldStreamResponse(resp) {
+		return p.streamResponse(resp, captured, duration)
+	}
 
 	// Read and buffer the response body so we can both store it and replay it.
 	respBodyBytes, _ := io.ReadAll(resp.Body)
@@ -185,10 +219,6 @@ func (p *Proxy) roundTrip(req *http.Request, scheme string) (*http.Response, *st
 	// wire encoding afterward so the browser still receives what it expects.
 	// Only done when a body stage is actually active, to leave pass-through
 	// traffic byte-for-byte untouched.
-	mwActive := false
-	if mw := p.getMiddlewareRunner(); mw != nil {
-		mwActive = mw.Started()
-	}
 	decoded := false
 	origEncoding := resp.Header.Get("Content-Encoding")
 	if (mwActive || anyResBodyRule(rules)) && origEncoding != "" && !strings.EqualFold(origEncoding, "identity") {
@@ -232,6 +262,15 @@ func (p *Proxy) roundTrip(req *http.Request, scheme string) (*http.Response, *st
 		}
 	}
 
+	// Apply extension on_response hooks (WASM sandbox). The body is fully
+	// buffered here (an active response hook forced the buffered path above), so
+	// an extension can inspect, rewrite, or drop the response.
+	if newBody, dropped := p.runResponseExtensions(resp, respBodyBytes); dropped {
+		return nil, captured, fmt.Errorf("response dropped by extension")
+	} else {
+		respBodyBytes = newBody
+	}
+
 	// Optionally intercept the response after upstream returns it.
 	if p.intercept.IsEnabled() && p.intercept.Matches(req.Host, req.Method, req.URL.Path, InterceptKindResponse) {
 		db := p.getDB()
@@ -241,7 +280,7 @@ func (p *Proxy) roundTrip(req *http.Request, scheme string) (*http.Response, *st
 				return nil, nil, err
 			}
 			captured.ID = reqID
-			p.requestCount.Add(1)
+			p.onCaptured()
 		}
 
 		resp.Body = io.NopCloser(bytes.NewReader(respBodyBytes))
@@ -294,7 +333,7 @@ func (p *Proxy) roundTrip(req *http.Request, scheme string) (*http.Response, *st
 			slog.Error("Failed to save request", "err", err)
 		} else {
 			captured.ID = reqID
-			p.requestCount.Add(1)
+			p.onCaptured()
 		}
 	}
 
@@ -339,7 +378,14 @@ func (p *Proxy) SendRequest(method, url string, headers map[string]string, body 
 	if scheme == "" {
 		scheme = "http"
 	}
-	_, captured, err := p.roundTrip(req, scheme)
+	resp, captured, err := p.roundTrip(req, scheme)
+	// Drain the body so a streamed response is fully read: that is what triggers
+	// the stream finalizer to persist the response row (the buffered path has
+	// already saved it, so draining a NopCloser here is a harmless no-op).
+	if resp != nil && resp.Body != nil {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+	}
 	return captured, err
 }
 

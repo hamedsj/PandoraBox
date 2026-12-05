@@ -129,6 +129,27 @@ export const defaultFilters: RequestFilters = {
   inScopeOnly: true,
 }
 
+// Memory guard: the backend (SQLite) is the source of truth and the inspector
+// re-fetches full detail on demand. The in-memory list keeps the (small)
+// request body + headers, but never the `raw` wire-bytes duplicate, nor the
+// response body — which is the real hog (JS bundles, images, API payloads) and
+// made the heap grow with payload *volume*. In-memory size now scales with
+// request *count*.
+//
+// res.body search still works project-wide: it is routed to the backend
+// `/requests/grep` endpoint (see useBodySearch), which greps decoded response
+// bodies in SQLite rather than the in-memory window. req.body stays searchable
+// client-side (the request body is kept).
+const MAX_REQUESTS = 2000
+const MAX_WS_FRAMES = 4000
+function stripHeavy<T extends Record<string, any>>(req: T): T {
+  if (!req) return req
+  const r: any = { ...req, raw: undefined }
+  if (r.response) r.response = { ...r.response, raw: undefined, body: undefined }
+  return r
+}
+
+
 export const useProxyStore = create<ProxyStore>((set) => ({
   status: null,
   setStatus: (s) => set({ status: s }),
@@ -147,12 +168,12 @@ export const useProxyStore = create<ProxyStore>((set) => ({
 
   requests: [],
   selectedRequestId: null,
-  setRequests: (requests) => set({ requests }),
+  setRequests: (requests) => set({ requests: requests.map(stripHeavy) }),
   prependRequest: (req) =>
-    set((state) => ({ requests: [req, ...state.requests].slice(0, 5000) })),
+    set((state) => ({ requests: [stripHeavy(req), ...state.requests].slice(0, MAX_REQUESTS) })),
   updateRequest: (req) =>
     set((state) => ({
-      requests: state.requests.map((existing) => existing.id === req.id ? req : existing),
+      requests: state.requests.map((existing) => existing.id === req.id ? stripHeavy(req) : existing),
     })),
   removeRequest: (id) =>
     set((state) => ({
@@ -182,7 +203,7 @@ export const useProxyStore = create<ProxyStore>((set) => ({
     set((state) => {
       const existing = state.wsFrames.get(frame.session_id) ?? []
       const updated = new Map(state.wsFrames)
-      updated.set(frame.session_id, [...existing, frame])
+      updated.set(frame.session_id, [...existing, frame].slice(-MAX_WS_FRAMES))
       return { wsFrames: updated }
     }),
   clearWsFrames: (sessionId) =>

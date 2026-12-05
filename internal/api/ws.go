@@ -8,6 +8,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/hamedsj5/pandorabox/internal/events"
+	"github.com/hamedsj5/pandorabox/internal/storage"
 )
 
 var upgrader = websocket.Upgrader{
@@ -34,8 +35,55 @@ func (h *Hub) run() {
 	defer h.bus.Unsubscribe(sub)
 
 	for evt := range sub {
-		h.broadcast(evt)
+		h.broadcast(leanForBrowser(evt))
 	}
+}
+
+// leanForBrowser strips the heavy fields from the two high-volume live-capture
+// events before they go to browser clients. Every proxied request fires
+// request.captured + response.received; carrying full response bodies (JS
+// bundles, images, API payloads) to each connected UI made WS traffic and
+// browser memory scale with payload *volume*.
+//
+// What is kept vs dropped mirrors the near-metadata list query:
+//   - request:  keep body (small; the Repeater/Intruder/copy actions need it)
+//     and headers; drop the raw wire-bytes duplicate.
+//   - response: drop body and raw (the hog); keep headers (content-type filter
+//     and res.header search rely on them). The inspector re-fetches the full
+//     response by id when a row is opened.
+//
+// The event on the bus is left untouched, so team-sync (which also subscribes)
+// still relays full request bodies to teammates. Replay events are deliberately
+// NOT leaned: they are user-initiated, low-volume, and the Repeater renders
+// their bodies directly from the event.
+func leanForBrowser(evt events.Event) events.Event {
+	switch evt.Type {
+	case events.EventRequestCaptured:
+		if r, ok := evt.Data.(*storage.Request); ok && r != nil {
+			evt.Data = leanRequest(r)
+		}
+	case events.EventResponseReceived:
+		if resp, ok := evt.Data.(*storage.Response); ok && resp != nil {
+			evt.Data = leanResponse(resp)
+		}
+	}
+	return evt
+}
+
+func leanRequest(r *storage.Request) *storage.Request {
+	c := *r
+	c.Raw = nil // keep Body + Headers; drop the raw duplicate
+	if r.Response != nil {
+		c.Response = leanResponse(r.Response)
+	}
+	return &c
+}
+
+func leanResponse(resp *storage.Response) *storage.Response {
+	c := *resp
+	c.Body = nil // keep Headers; drop body + raw
+	c.Raw = nil
+	return &c
 }
 
 func (h *Hub) broadcast(evt events.Event) {
