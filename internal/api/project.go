@@ -4,6 +4,7 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 
@@ -372,6 +373,15 @@ func (s *Server) SwitchProject(newMgr *proj.Manager) error {
 	// Apply proxy config from new project
 	cfg := newMgr.Config()
 	s.proxy.ApplyConfig(cfg.Proxy.Port, cfg.Proxy.InterceptEnabled, cfg.Proxy.UpstreamURL)
+	// ApplyConfig does NOT rebind the listener, so rebind here when the new
+	// project's proxy port differs from the one currently bound. Without this,
+	// a project opened from the launcher keeps whatever port the backend started
+	// on (8080) instead of its own configured port.
+	if cfg.Proxy.Port > 0 && cfg.Proxy.Port != s.proxy.Port() {
+		if err := s.proxy.ChangePort(cfg.Proxy.Port); err != nil {
+			slog.Warn("switch project: failed to rebind proxy port", "port", cfg.Proxy.Port, "err", err)
+		}
+	}
 	s.proxy.SetScope(cfg.Scope)
 	s.proxy.SetMatchReplace(cfg.MatchReplace)
 	s.proxy.SetMiddleware(cfg.Middleware)

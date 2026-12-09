@@ -272,6 +272,13 @@ func (p *Proxy) IsRunning() bool {
 	return p.running
 }
 
+// Port returns the TCP port the proxy listener is currently bound to.
+func (p *Proxy) Port() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.cfg.ProxyPort
+}
+
 func (p *Proxy) RequestCount() int64 {
 	return p.requestCount.Load()
 }
