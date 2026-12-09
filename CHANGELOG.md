@@ -5,11 +5,13 @@ All notable changes to PandoraBox will be documented in this file.
 The format is based on Keep a Changelog, and this project follows semantic
 versioning for public releases.
 
-## [2.0.0] - UNRELEASED
+## [2.0.0] - 2026-12-09
 
 ### Changed
 
-- **New native desktop app (Rust).** The Electron/Chromium shell is being replaced by a native Rust GUI (`desktop/`, egui/eframe) that runs the existing Go binary as a sidecar and talks to it over the same REST + WebSocket API the browser UI uses. Goal: much lower RAM/CPU and a far smaller download, with the same cross-platform support (Windows, Linux, macOS). The Go proxy/API/storage backend is unchanged.
+- **New native desktop app (Rust webview shell).** Electron/Chromium is replaced by a tiny native shell (`shell/`, wry + tao, ~4 MB) that renders the *same* React UI inside the OS-native webview (WKWebView / WebView2 / WebKitGTK) and runs the existing Go binary as a sidecar over the same REST + WebSocket API. Far lower RAM/CPU and a much smaller download than Electron, with no bundled Chromium; the Go proxy/API/storage backend is unchanged. The window is frameless with a custom macOS-style title bar — traffic-light controls (top-left), a draggable header, and rounded corners (transparent window).
+- **Project launcher.** The app opens to a small, frameless project chooser: recent projects (with remove-from-recent, which keeps files on disk), Open…/New… via native folder dialogs, and a **Proxy Port** field pre-filled from the selected project. Choosing a project switches the running backend to it and grows the window to the full app.
+- **Extensions are global.** The WASM extension sandbox now loads once at startup from a single shared `~/.pandorabox/extensions/` folder, shared across every project (no longer per-project), with enable state persisted globally.
 - **Content-addressed body storage (Phase A).** Request/response bodies and raw wire bytes now live in a deduplicated `blobs` table keyed by their SHA-256, instead of inline in each row. An asset fetched many times — or a request replayed repeatedly — is stored once, so project `.db` size grows with *distinct* payloads, not total traffic. Existing projects migrate in place (idempotent "v5" backfill); deletes reclaim orphaned blobs.
 - **Metadata-first traffic list + lean live events (Phase B).** `GET /api/requests` and the `request.captured` / `response.received` WebSocket events no longer carry response bodies or the raw wire-bytes duplicate — the History table renders from metadata (+ request body and headers), and the inspector re-fetches the full response by id when a row is opened. In-memory use in the UI now scales with request *count*, not payload volume, fixing the long-session RAM growth. `res.body` search is served by the backend `/requests/grep` endpoint, so it now covers the whole project rather than only the loaded window.
 - **Streaming proxy for large and open-ended responses (Phase C).** When no body transform is configured (no match-replace rules, no middleware, no response intercept), a response declared larger than 8 MiB — or any Server-Sent Events (`text/event-stream`) stream — is now piped straight to the client instead of being buffered whole in memory, with up to 5 MiB teed to storage. Big downloads use constant memory instead of a full-size spike, and SSE endpoints stream live instead of hanging. All other responses keep the exact buffered path, so normal traffic and framing are unchanged.
@@ -20,7 +22,12 @@ versioning for public releases.
 
 ### Added
 
-- **Sandboxed WASM extension/plugin runtime (Phase H).** Projects can now load extensions from an `extensions/` folder: each is a WASI module + a `pandorabox-ext.json` manifest, run in a capability-gated [wazero](https://wazero.io) sandbox with **no filesystem, network, or environment access** unless the manifest requests `clock`/`random` (network is never grantable under WASI). Extensions hook `on_request` / `on_response` and can inspect, modify, or drop traffic; a broken, slow (timeout), or crashing extension always falls back to pass-through. The ABI is simple stdio JSON (one packet in, one decision out), so extensions can be written in any WASI language — a Go example lives in `extensions/examples/tagger`. Manage them in **Settings → Extensions** or via `GET/POST /api/extensions…`. New package `internal/ext`; docs in `extensions/README.md`.
+- **Sandboxed WASM extension/plugin runtime (Phase H).** PandoraBox can now load extensions from `~/.pandorabox/extensions/`: each is a WASI module + a `pandorabox-ext.json` manifest, run in a capability-gated [wazero](https://wazero.io) sandbox with **no filesystem, network, or environment access** unless the manifest requests `clock`/`random` (network is never grantable under WASI). Extensions hook `on_request` / `on_response` and can inspect, modify, or drop traffic; a broken, slow (timeout), or crashing extension always falls back to pass-through. The ABI is simple stdio JSON (one packet in, one decision out), so extensions can be written in any WASI language — a Go example lives in `extensions/examples/tagger`. Manage them in **Settings → Extensions** or via `GET/POST /api/extensions…`. New package `internal/ext`; docs in `extensions/README.md`.
+
+### Fixed
+
+- **Proxy started on the wrong port.** Opening a project (from the launcher or the project switcher) now rebinds the proxy to that project's configured port; previously it stayed on the backend's startup port (8080) until you changed it in Settings.
+- **UI polish for the native shell.** The Settings tab bar scrolls in a single row with chevron arrows instead of overflowing; horizontal overscroll rubber-banding is disabled; and the frameless window renders with rounded corners and macOS traffic-light controls.
 
 ## [1.4.1] - 2026-08-17
 
