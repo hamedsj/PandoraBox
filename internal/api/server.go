@@ -222,6 +222,7 @@ func (s *Server) Handler() http.Handler {
 		r.Post("/project/save-as", s.projectSaveAs)
 		r.Get("/project/recent", s.getRecentProjects)
 		r.Get("/project/temp-path", s.getTempProjectPath)
+		r.Get("/project/config", s.getProjectConfigByPath)
 		r.Post("/project/recent/remove", s.removeRecentProject)
 		r.Post("/project/open", s.openProject)
 		r.Post("/project/new", s.newProject)

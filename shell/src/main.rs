@@ -94,7 +94,7 @@ fn main() -> wry::Result<()> {
         .with_title("PandoraBox")
         .with_decorations(false) // frameless: the web UI draws its own header + window controls
         .with_transparent(true) // lets the web UI round the window corners
-        .with_inner_size(LogicalSize::new(540.0, 400.0))
+        .with_inner_size(LogicalSize::new(540.0, 450.0))
         .with_min_inner_size(LogicalSize::new(460.0, 360.0))
         .build(&event_loop)
         .expect("window");

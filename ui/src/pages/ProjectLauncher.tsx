@@ -26,6 +26,8 @@ export function ProjectLauncher() {
   const navigate = useNavigate()
   const [entries, setEntries] = useState<Entry[]>([])
   const [selected, setSelected] = useState<string | null>(null)
+  const [newPaths, setNewPaths] = useState<Set<string>>(new Set())
+  const [portInput, setPortInput] = useState('8080')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [pathPrompt, setPathPrompt] = useState<null | 'open' | 'new'>(null)
@@ -36,6 +38,16 @@ export function ProjectLauncher() {
   useEffect(() => {
     load()
   }, [])
+
+  // Pre-fill the proxy-port field from the selected project's saved config (or
+  // 8080 for a brand-new project).
+  useEffect(() => {
+    if (!selected) return
+    if (newPaths.has(selected)) { setPortInput('8080'); return }
+    api.project.config(selected)
+      .then((c) => setPortInput(String(c.proxy_port || 8080)))
+      .catch(() => setPortInput('8080'))
+  }, [selected]) // eslint-disable-line react-hooks/exhaustive-deps
 
   async function load() {
     try {
@@ -66,7 +78,7 @@ export function ProjectLauncher() {
     }
   }
 
-  async function enter(path: string, mode: 'open' | 'new') {
+  async function enter(path: string, mode: 'open' | 'new', portOverride?: number) {
     setBusy(true)
     setError('')
     try {
@@ -74,6 +86,13 @@ export function ProjectLauncher() {
         await api.project.new(path, path.split('/').pop() || 'New Project')
       } else {
         await api.project.open(path) // handles the temp path too
+      }
+      // Apply the chosen proxy port if it differs from the project's saved one.
+      if (portOverride && portOverride >= 1 && portOverride <= 65535) {
+        const cur = await api.project.get()
+        if (cur.proxy && cur.proxy.port !== portOverride) {
+          await api.project.update({ proxy: { ...cur.proxy, port: portOverride } })
+        }
       }
       // In the native shell, grow the small launcher window to the full app size.
       try { await (window as any).electron?.enterApp?.() } catch { /* ignore */ }
@@ -84,12 +103,28 @@ export function ProjectLauncher() {
     }
   }
 
+  // Launch the selected project with the chosen port.
+  function launch() {
+    if (!selected) return
+    const mode = newPaths.has(selected) ? 'new' : 'open'
+    const port = parseInt(portInput, 10)
+    enter(selected, mode, Number.isFinite(port) ? port : undefined)
+  }
+
+  // Add a folder picked via dialog/typed path to the list and select it (so the
+  // port field pre-fills); the user then presses Launch.
+  function addEntry(folder: string, mode: 'open' | 'new') {
+    setEntries((prev) => (prev.some((e) => e.path === folder) ? prev : [{ path: folder, name: folder.split('/').pop() || folder, kind: 'recent' }, ...prev]))
+    if (mode === 'new') setNewPaths((prev) => new Set(prev).add(folder))
+    setSelected(folder)
+  }
+
   async function pick(mode: 'open' | 'new') {
     setError('')
     if (hasNativeDialogs) {
       const el = (window as any).electron
       const folder: string | null = mode === 'open' ? await el.openFolder() : await el.newFolder()
-      if (folder) enter(folder, mode)
+      if (folder) addEntry(folder, mode)
     } else {
       setPathInput('')
       setPathPrompt(mode)
@@ -99,7 +134,7 @@ export function ProjectLauncher() {
   function confirmPath() {
     const p = pathInput.trim()
     if (!p || !pathPrompt) return
-    enter(p, pathPrompt)
+    addEntry(p, pathPrompt)
     setPathPrompt(null)
   }
 
@@ -130,7 +165,7 @@ export function ProjectLauncher() {
               <button
                 key={p.path}
                 onClick={() => setSelected(p.path)}
-                onDoubleClick={() => enter(p.path, 'open')}
+                onDoubleClick={() => enter(p.path, newPaths.has(p.path) ? 'new' : 'open')}
                 title={p.path}
                 className={cn(
                   'group flex w-full items-center gap-2 rounded-lg border-[1.5px] px-3 py-2 text-left text-[13px] transition-all',
@@ -181,16 +216,31 @@ export function ProjectLauncher() {
       )}
 
       {/* Actions */}
-      <div className="flex items-center gap-2 border-t border-border p-2 shrink-0">
-        <button onClick={() => pick('new')} disabled={busy} className="flex flex-1 items-center justify-center gap-2 rounded-lg border border-border bg-muted py-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-card hover:text-foreground disabled:opacity-50">
-          <FolderPlus size={14} /> New…
-        </button>
-        <button onClick={() => pick('open')} disabled={busy} className="flex flex-1 items-center justify-center gap-2 rounded-lg border border-border bg-muted py-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-card hover:text-foreground disabled:opacity-50">
-          <FolderOpen size={14} /> Open…
-        </button>
-        <button onClick={() => selected && enter(selected, 'open')} disabled={busy || !selected} className="rounded-lg bg-primary px-6 py-2 text-sm font-semibold text-primary-foreground transition-all hover:opacity-85 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40">
-          {busy ? 'Opening…' : 'Launch'}
-        </button>
+      <div className="space-y-2 border-t border-border p-2 shrink-0">
+        <div className="flex gap-2">
+          <button onClick={() => pick('new')} disabled={busy} className="flex flex-1 items-center justify-center gap-2 rounded-lg border border-border bg-muted py-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-card hover:text-foreground disabled:opacity-50">
+            <FolderPlus size={14} /> New…
+          </button>
+          <button onClick={() => pick('open')} disabled={busy} className="flex flex-1 items-center justify-center gap-2 rounded-lg border border-border bg-muted py-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-card hover:text-foreground disabled:opacity-50">
+            <FolderOpen size={14} /> Open…
+          </button>
+        </div>
+        <div className="flex items-center gap-2">
+          <label className="text-[11px] font-medium text-muted-foreground">Proxy&nbsp;Port</label>
+          <input
+            type="number"
+            min={1}
+            max={65535}
+            value={portInput}
+            onChange={(e) => setPortInput(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') launch() }}
+            className="w-[76px] rounded-md border border-border bg-background px-2 py-1.5 text-xs font-mono text-foreground focus:outline-none focus:ring-1 focus:ring-primary [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
+          />
+          <div className="flex-1" />
+          <button onClick={launch} disabled={busy || !selected} className="rounded-lg bg-primary px-6 py-2 text-sm font-semibold text-primary-foreground transition-all hover:opacity-85 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40">
+            {busy ? 'Opening…' : 'Launch'}
+          </button>
+        </div>
       </div>
 
       {error && <div className="border-t border-red-500/30 bg-red-500/10 px-4 py-2 text-xs text-red-300 shrink-0">{error}</div>}

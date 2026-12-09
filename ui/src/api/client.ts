@@ -464,6 +464,7 @@ export const api = {
     saveAs: (path: string, name?: string) => post<ProjectInfo>('/project/save-as', { path, name }),
     recent: () => get<RecentProject[]>('/project/recent'),
     tempPath: () => get<{ path: string }>('/project/temp-path'),
+    config: (path: string) => get<{ name: string; proxy_port: number; mcp_port: number }>('/project/config', { path }),
     removeRecent: (path: string) => post<{ success: boolean }>('/project/recent/remove', { path }),
     open: (path: string) => post<ProjectInfo>('/project/open', { path }),
     new: (path: string, name: string) => post<ProjectInfo>('/project/new', { path, name }),

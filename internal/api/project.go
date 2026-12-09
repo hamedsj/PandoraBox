@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"path/filepath"
 
 	"github.com/hamedsj5/pandorabox/internal/events"
 	mcpsrv "github.com/hamedsj5/pandorabox/internal/mcp"
@@ -465,4 +466,34 @@ func (s *Server) removeRecentProject(w http.ResponseWriter, r *http.Request) {
 		_ = appCfg.Save()
 	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{"success": true})
+}
+
+// getProjectConfigByPath reads a project's config (name + ports) without
+// switching to it, so the launcher can pre-fill the port field for whatever
+// entry is selected. Returns defaults for a path that isn't a project yet.
+func (s *Server) getProjectConfigByPath(w http.ResponseWriter, r *http.Request) {
+	path := r.URL.Query().Get("path")
+	if path == "" {
+		writeError(w, http.StatusBadRequest, "path required")
+		return
+	}
+	name := filepath.Base(path)
+	proxyPort, mcpPort := 8080, 9090
+	if mgr, err := proj.OpenProject(path); err == nil {
+		c := mgr.Config()
+		if c.Name != "" {
+			name = c.Name
+		}
+		if c.Proxy.Port > 0 {
+			proxyPort = c.Proxy.Port
+		}
+		if c.MCPPort > 0 {
+			mcpPort = c.MCPPort
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"name":       name,
+		"proxy_port": proxyPort,
+		"mcp_port":   mcpPort,
+	})
 }
