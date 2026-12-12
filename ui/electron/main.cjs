@@ -1,5 +1,5 @@
 const { app, BrowserWindow, Tray, Menu, nativeImage, shell, ipcMain, dialog } = require('electron')
-const { spawn, execFile } = require('child_process')
+const { spawn, spawnSync, execFile } = require('child_process')
 const { promisify } = require('util')
 const path = require('path')
 const http = require('http')
@@ -160,6 +160,23 @@ async function installCli() {
   }
 }
 
+// Make the bundled Go sidecar runnable after a real download + install.
+// Without this the app installs but reports "backend not up":
+//   - macOS: a downloaded app's nested binary carries the com.apple.quarantine
+//     flag; Gatekeeper SIGKILLs it on exec (even though it's ad-hoc signed), so
+//     the backend never starts. The main app already passed Gatekeeper, so it
+//     can strip the flag from the sidecar, after which the binary runs.
+//   - Unix: ensure the executable bit (some packaging drops it).
+function prepareBackendBinary(binaryPath) {
+  if (process.platform === 'win32') return
+  try { fs.chmodSync(binaryPath, 0o755) } catch {}
+  if (process.platform === 'darwin') {
+    // Remove quarantine from the sidecar (and anything beside it). Ignore errors
+    // (e.g. attribute absent, or a read-only mount — nothing to strip there).
+    try { spawnSync('xattr', ['-dr', 'com.apple.quarantine', binaryPath], { timeout: 5000 }) } catch {}
+  }
+}
+
 function startBackend({ projectPath, proxyPort, mcpPort } = {}) {
   const binaryPath = getBackendPath()
 
@@ -168,6 +185,8 @@ function startBackend({ projectPath, proxyPort, mcpPort } = {}) {
     console.error('Backend binary not found at:', binaryPath)
     return
   }
+
+  prepareBackendBinary(binaryPath)
 
   const args = ['serve']
   if (projectPath) args.push('--project', projectPath)
@@ -179,14 +198,19 @@ function startBackend({ projectPath, proxyPort, mcpPort } = {}) {
     stdio: ['ignore', 'pipe', 'pipe'],
   })
 
+  // Surface spawn failures (EACCES, killed by Gatekeeper, etc.) instead of
+  // silently timing out in waitForBackend.
+  backendProcess.on('error', (err) => {
+    console.error('[backend] failed to start:', err && err.message ? err.message : err)
+  })
   backendProcess.stdout.on('data', (data) => {
     console.log('[backend]', data.toString().trim())
   })
   backendProcess.stderr.on('data', (data) => {
     console.error('[backend]', data.toString().trim())
   })
-  backendProcess.on('exit', (code) => {
-    console.log('[backend] exited with code', code)
+  backendProcess.on('exit', (code, signal) => {
+    console.log('[backend] exited with code', code, signal ? `(signal ${signal})` : '')
   })
 }
 

@@ -49,9 +49,24 @@ fn resolve_backend() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("bin").join(name)
 }
 
+// On macOS a downloaded app's nested sidecar carries the com.apple.quarantine
+// flag; Gatekeeper SIGKILLs it on exec (even ad-hoc signed), so the backend
+// never starts. The shell already passed Gatekeeper, so strip the flag before
+// spawning. No-op if absent or on a read-only mount.
+#[cfg(target_os = "macos")]
+fn clear_quarantine(bin: &std::path::Path) {
+    let _ = Command::new("xattr")
+        .args(["-dr", "com.apple.quarantine"])
+        .arg(bin)
+        .status();
+}
+#[cfg(not(target_os = "macos"))]
+fn clear_quarantine(_bin: &std::path::Path) {}
+
 fn spawn_backend() -> Option<Child> {
     let bin = resolve_backend();
     eprintln!("[shell] spawning backend: {}", bin.display());
+    clear_quarantine(&bin);
     match Command::new(&bin)
         .arg("serve")
         .stdout(Stdio::null())
