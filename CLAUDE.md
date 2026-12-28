@@ -59,6 +59,13 @@ When an upstream request fails inside the MITM loop, use `continue` (not `return
 - 7777 — REST API + WebSocket + embedded React UI
 - 9090 — legacy MCP server when `serve --enable-mcp` is used
 
+## Security model (do NOT regress — v2.0.1)
+The API/proxy are privileged (the DB holds captured credentials; `/api/flows/exec` and middleware run Python). Hardening in `internal/api/security.go` + `cmd/pandorabox/main.go`:
+- **Bind `127.0.0.1` by default** (`cfg.ListenHost`, flag `--listen`). Never bind `:port` (all interfaces) again.
+- **Per-launch token** (`cfg.APIToken`, written to `~/.pandorabox/api-token`) required on every `/api` and `/ws` request (`requireToken`). The UI gets it injected into `index.html` (`serveIndex`) and sends `X-Pandora-Token` (`ui/src/api/client.ts` `authHeaders`); WS uses `?token=`; the CLI reads the token file.
+- **No wildcard CORS** (`strictCORS` reflects only loopback origins), **Origin allow-list** on `/api`+`/ws` (`originGuard`), **Host allow-list** (`hostGuard`, anti DNS-rebinding), and the WS upgrader `CheckOrigin` enforces loopback/empty origin.
+- `GET /healthz` is the only unauthenticated route (readiness). The shell/Electron readiness pollers use it, not `/api/*`.
+
 ## Go dependencies
 - `github.com/go-chi/chi/v5` — HTTP router for API
 - `github.com/gorilla/websocket` — WebSocket hub

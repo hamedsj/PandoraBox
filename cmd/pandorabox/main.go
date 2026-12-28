@@ -5,10 +5,14 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"crypto/rand"
+	"encoding/hex"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"syscall"
 
 	"github.com/hamedsj5/pandorabox/internal/agentcli"
@@ -65,6 +69,7 @@ func main() {
 	serveCmd.Flags().Int("mcp-port", 9090, "Legacy MCP port")
 	serveCmd.Flags().Bool("enable-mcp", false, "Enable the legacy MCP server")
 	serveCmd.Flags().String("db", "", "SQLite database path (overrides project DB)")
+	serveCmd.Flags().String("listen", "127.0.0.1", "Interface to bind the API and proxy to (use 0.0.0.0 to expose on the network)")
 	serveCmd.Flags().String("project", "", "Project folder path to open on startup")
 	serveCmd.Flags().Bool("verbose", false, "Enable debug-level logging")
 
@@ -82,8 +87,31 @@ func main() {
 	}
 }
 
+// ensureAPIToken generates a fresh random API token for this launch and writes
+// it to ~/.pandorabox/api-token (0600) so the CLI and local tools can read it.
+func ensureAPIToken() string {
+	buf := make([]byte, 24)
+	if _, err := rand.Read(buf); err != nil {
+		// Extremely unlikely; fall back to a time-seeded value so we never ship
+		// an empty (auth-disabled) token.
+		return hex.EncodeToString([]byte(fmt.Sprintf("pbx-%d", os.Getpid())))
+	}
+	token := hex.EncodeToString(buf)
+	if home, err := os.UserHomeDir(); err == nil {
+		dir := filepath.Join(home, ".pandorabox")
+		if os.MkdirAll(dir, 0o755) == nil {
+			_ = os.WriteFile(filepath.Join(dir, "api-token"), []byte(token), 0o600)
+		}
+	}
+	return token
+}
+
 func runServe(cmd *cobra.Command, args []string) error {
 	cfg := config.FromFlags(cmd)
+
+	// Per-launch API token: required on every /api and /ws request. Written to
+	// ~/.pandorabox/api-token (0600) so the CLI and tools can read it.
+	cfg.APIToken = ensureAPIToken()
 
 	logLevel := slog.LevelInfo
 	if verbose, _ := cmd.Flags().GetBool("verbose"); verbose {
@@ -241,7 +269,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 
 	// Start API server
 	go func() {
-		addr := fmt.Sprintf(":%d", cfg.APIPort)
+		addr := net.JoinHostPort(cfg.ListenHost, strconv.Itoa(cfg.APIPort))
 		slog.Info("API server starting", "addr", addr)
 		srv := &http.Server{Addr: addr, Handler: apiServer.Handler()}
 		go func() {
@@ -343,6 +371,8 @@ func runTeamServer(cmd *cobra.Command, cfg *config.Config, appCfg *project.AppCo
 		APIPort:    srvCfg.APIPort,
 		MCPPort:    mcpPort,
 		MCPEnabled: cfg.MCPEnabled,
+		ListenHost: cfg.ListenHost,
+		APIToken:   cfg.APIToken,
 	}
 	apiServer := api.NewServer(apiCfg, db, bus, proxyEngine, interceptQueue, authority)
 	apiServer.SetStaticFS(getUIFS())
@@ -369,7 +399,7 @@ func runTeamServer(cmd *cobra.Command, cfg *config.Config, appCfg *project.AppCo
 
 	// Start API server.
 	go func() {
-		addr := fmt.Sprintf(":%d", srvCfg.APIPort)
+		addr := net.JoinHostPort(cfg.ListenHost, strconv.Itoa(srvCfg.APIPort))
 		slog.Info("API server starting (team server mode)", "addr", addr)
 		srv := &http.Server{Addr: addr, Handler: apiServer.Handler()}
 		go func() {

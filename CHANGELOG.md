@@ -5,6 +5,17 @@ All notable changes to PandoraBox will be documented in this file.
 The format is based on Keep a Changelog, and this project follows semantic
 versioning for public releases.
 
+## [2.0.1] - 2026-12-28
+
+### Security
+
+- **Fixed a critical unauthenticated-RCE / data-exposure surface (CWE-306 / CWE-94 / CWE-942).** The API and proxy previously bound to all network interfaces with no authentication and a wildcard `Access-Control-Allow-Origin: *`, while `/api/flows/exec` runs caller-supplied Python — so anyone who could reach the port, or any web page the user opened, could run code as the user and read all captured traffic (session cookies, tokens, credentials). Hardened:
+  - **Bind to `127.0.0.1` by default.** The API and proxy no longer listen on the network; a new `--listen <host>` flag (e.g. `--listen 0.0.0.0`) opts into network exposure for remote/mobile testing.
+  - **Per-launch API token.** A random secret is generated at startup (written to `~/.pandorabox/api-token`, mode 0600) and required on every `/api` and `/ws` request. The served UI gets it injected into `index.html`; the CLI reads it from the token file.
+  - **Strict CORS + Origin/Host checks.** The wildcard CORS header is gone (only the UI's own loopback origin is reflected); cross-origin requests and non-local `Host` headers (DNS-rebinding) are rejected on `/api` and `/ws`, and the WebSocket upgrader enforces the same.
+  - An unauthenticated `GET /healthz` is added for readiness probes.
+  - **No fix needed by users beyond updating** — the desktop apps and CLI handle the token automatically.
+
 ## [2.0.0] - 2026-12-09
 
 ### Changed

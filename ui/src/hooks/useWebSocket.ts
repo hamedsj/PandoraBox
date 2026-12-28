@@ -8,7 +8,7 @@ import { useOrganizerStore } from '@/store/organizer'
 import { useIntruderStore } from '@/store/intruder'
 import { useCollaboratorStore } from '@/store/collaborator'
 import { useReplayQueueStore } from '@/store/replayQueue'
-import { api } from '@/api/client'
+import { api, apiToken } from '@/api/client'
 import type { Request, Response, Replay, ProxyStatus, WebSocketFrame, TeamMember, OrganizerFolder, OrganizerItem, ServerCollaboratorSession } from '@/api/client'
 import type { Interaction } from '@/lib/interactsh'
 
@@ -40,7 +40,9 @@ export function useWebSocket() {
 
   const connect = useCallback(() => {
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-    const ws = new WebSocket(`${protocol}//${window.location.host}/ws`)
+    // The WebSocket API can't set headers, so the token goes in the query string.
+    const token = apiToken()
+    const ws = new WebSocket(`${protocol}//${window.location.host}/ws${token ? `?token=${encodeURIComponent(token)}` : ''}`)
     wsRef.current = ws
 
     ws.onopen = () => {

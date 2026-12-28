@@ -2,9 +2,12 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"io/fs"
 	"net/http"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -139,13 +142,22 @@ func (s *Server) Handler() http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware.Logger)
 	r.Use(middleware.Recoverer)
-	r.Use(corsMiddleware)
+	r.Use(s.hostGuard)   // reject non-local Host (anti DNS-rebinding)
+	r.Use(s.strictCORS)  // reflect only the UI's own origin, never "*"
 
-	// WebSocket
-	r.Get("/ws", s.hub.ServeWS)
+	// Unauthenticated readiness probe (reveals only that the server is up).
+	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"ok":true}`))
+	})
+
+	// WebSocket — origin-checked and token-gated like the API.
+	r.With(s.originGuard, s.requireToken).Get("/ws", s.hub.ServeWS)
 
 	// API routes
 	r.Route("/api", func(r chi.Router) {
+		r.Use(s.originGuard)   // reject cross-origin browser requests
+		r.Use(s.requireToken)  // require the per-launch token
 		// Proxy control
 		r.Post("/proxy/start", s.proxyStart)
 		r.Post("/proxy/stop", s.proxyStop)
@@ -265,15 +277,25 @@ func (s *Server) Handler() http.Handler {
 		r.Post("/admin/project/migrate", s.adminMigrateData)
 	})
 
-	// Serve embedded UI for all non-API routes
+	// Serve embedded UI for all non-API routes.
 	if s.uiFS != nil {
 		sub, err := fs.Sub(s.uiFS, "dist")
 		if err == nil {
 			fileServer := http.FileServer(http.FS(sub))
+			indexHTML, _ := fs.ReadFile(sub, "index.html")
 			r.Get("/*", func(w http.ResponseWriter, r *http.Request) {
-				// SPA fallback: serve index.html for unknown paths
-				if _, err := sub.Open(r.URL.Path[1:]); err != nil {
-					r.URL.Path = "/"
+				p := strings.TrimPrefix(r.URL.Path, "/")
+				// Serve index.html (with the token injected) for "/" and any SPA
+				// route that is not a real asset file.
+				if p == "" {
+					s.serveIndex(w, indexHTML)
+					return
+				}
+				if f, err := sub.Open(p); err != nil {
+					s.serveIndex(w, indexHTML)
+					return
+				} else {
+					f.Close()
 				}
 				fileServer.ServeHTTP(w, r)
 			})
@@ -283,15 +305,14 @@ func (s *Server) Handler() http.Handler {
 	return r
 }
 
-func corsMiddleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
-		if r.Method == http.MethodOptions {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
+// serveIndex returns index.html with the per-launch API token injected, so the
+// UI (same-origin) can authenticate its /api and /ws calls. A cross-origin page
+// cannot read this document (no CORS), so the token is not exposed to attackers.
+func (s *Server) serveIndex(w http.ResponseWriter, indexHTML []byte) {
+	inject := []byte(`<script>window.__PB_TOKEN=` + strconv.Quote(s.cfg.APIToken) + `;</script></head>`)
+	out := bytes.Replace(indexHTML, []byte("</head>"), inject, 1)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Write(out)
 }
+

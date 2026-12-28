@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -29,8 +30,23 @@ type options struct {
 }
 
 type client struct {
-	base string
-	http *http.Client
+	base  string
+	http  *http.Client
+	token string
+}
+
+// readAPIToken returns the per-launch API token the running server wrote to
+// ~/.pandorabox/api-token, required on every /api request.
+func readAPIToken() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	b, err := os.ReadFile(filepath.Join(home, ".pandorabox", "api-token"))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
 }
 
 type proxyStatus struct {
@@ -1387,8 +1403,9 @@ func newClient(rawBase string) (*client, error) {
 		u.Path = "/api"
 	}
 	return &client{
-		base: strings.TrimRight(u.String(), "/"),
-		http: &http.Client{Timeout: 90 * time.Second},
+		base:  strings.TrimRight(u.String(), "/"),
+		http:  &http.Client{Timeout: 90 * time.Second},
+		token: readAPIToken(),
 	}, nil
 }
 
@@ -1419,6 +1436,9 @@ func (c *client) do(ctx context.Context, method, path string, q url.Values, body
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if c.token != "" {
+		req.Header.Set("X-Pandora-Token", c.token)
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {

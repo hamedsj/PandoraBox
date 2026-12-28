@@ -4,6 +4,7 @@ package api
 import (
 	"log/slog"
 	"net/http"
+	"net/url"
 	"sync"
 
 	"github.com/gorilla/websocket"
@@ -11,8 +12,22 @@ import (
 	"github.com/hamedsj5/pandorabox/internal/storage"
 )
 
+// The /ws route is already Origin-checked and token-gated by middleware
+// (originGuard + requireToken) before the upgrade. This CheckOrigin is a
+// second layer: allow a missing Origin (non-browser clients) or a loopback
+// Origin, and reject anything cross-site.
 var upgrader = websocket.Upgrader{
-	CheckOrigin: func(r *http.Request) bool { return true },
+	CheckOrigin: func(r *http.Request) bool {
+		origin := r.Header.Get("Origin")
+		if origin == "" {
+			return true
+		}
+		u, err := url.Parse(origin)
+		if err != nil {
+			return false
+		}
+		return isLoopbackHost(u.Hostname())
+	},
 }
 
 type Hub struct {

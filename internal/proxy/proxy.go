@@ -200,8 +200,16 @@ func (p *Proxy) ApplyConfig(port int, interceptEnabled bool, upstreamURL string)
 	p.transportMu.Unlock()
 }
 
+// listenHost returns the interface the proxy binds to (loopback by default).
+func (p *Proxy) listenHost() string {
+	if p.cfg != nil && p.cfg.ListenHost != "" {
+		return p.cfg.ListenHost
+	}
+	return "127.0.0.1"
+}
+
 func (p *Proxy) Start(ctx context.Context) error {
-	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", p.cfg.ProxyPort))
+	ln, err := net.Listen("tcp", net.JoinHostPort(p.listenHost(), fmt.Sprintf("%d", p.cfg.ProxyPort)))
 	if err != nil {
 		return fmt.Errorf("proxy listen: %w", err)
 	}
@@ -250,7 +258,7 @@ func (p *Proxy) Start(ctx context.Context) error {
 }
 
 func (p *Proxy) ChangePort(newPort int) error {
-	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", newPort))
+	ln, err := net.Listen("tcp", net.JoinHostPort(p.listenHost(), fmt.Sprintf("%d", newPort)))
 	if err != nil {
 		return err
 	}

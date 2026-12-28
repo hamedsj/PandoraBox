@@ -82,7 +82,7 @@ fn spawn_backend() -> Option<Child> {
 }
 
 fn wait_ready(retries: u32) {
-    let url = format!("{API_BASE}/api/proxy/status");
+    let url = format!("{API_BASE}/healthz");
     let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_millis(800))
         .build()

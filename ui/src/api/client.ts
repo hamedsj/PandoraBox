@@ -1,5 +1,14 @@
 const BASE = '/api'
 
+// Per-launch API token, injected into index.html by the Go server. Required on
+// every /api and /ws request. Same-origin only, so a cross-origin page can
+// neither read it nor reach the API.
+const API_TOKEN: string = (typeof window !== 'undefined' && (window as any).__PB_TOKEN) || ''
+export function apiToken(): string { return API_TOKEN }
+function authHeaders(extra?: Record<string, string>): Record<string, string> {
+  return { ...(API_TOKEN ? { 'X-Pandora-Token': API_TOKEN } : {}), ...(extra || {}) }
+}
+
 export interface FilterConfig {
   search: string
   method: string
@@ -312,7 +321,7 @@ async function get<T>(path: string, params?: Record<string, string | number>): P
       if (v !== undefined && v !== '') url.searchParams.set(k, String(v))
     })
   }
-  const res = await fetch(url.toString())
+  const res = await fetch(url.toString(), { headers: authHeaders() })
   if (!res.ok) throw new Error(await res.text())
   return res.json() as Promise<T>
 }
@@ -320,7 +329,7 @@ async function get<T>(path: string, params?: Record<string, string | number>): P
 async function post<T>(path: string, body?: unknown): Promise<T> {
   const res = await fetch(BASE + path, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: body ? JSON.stringify(body) : undefined,
   })
   if (!res.ok) throw new Error(await res.text())
@@ -330,7 +339,7 @@ async function post<T>(path: string, body?: unknown): Promise<T> {
 async function put<T>(path: string, body?: unknown): Promise<T> {
   const res = await fetch(BASE + path, {
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: body ? JSON.stringify(body) : undefined,
   })
   if (!res.ok) throw new Error(await res.text())
@@ -338,7 +347,7 @@ async function put<T>(path: string, body?: unknown): Promise<T> {
 }
 
 async function del<T>(path: string): Promise<T> {
-  const res = await fetch(BASE + path, { method: 'DELETE' })
+  const res = await fetch(BASE + path, { method: 'DELETE', headers: authHeaders() })
   if (!res.ok) throw new Error(await res.text())
   return res.json() as Promise<T>
 }
@@ -349,7 +358,7 @@ export const api = {
   decode: async (data: string, encoding: string): Promise<{ base64: string }> => {
     const res = await fetch(BASE + '/decode', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ data, encoding }),
     })
     if (!res.ok) {
@@ -440,7 +449,7 @@ export const api = {
     ): Promise<Replay> => {
       const res = await fetch(BASE + '/replay', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(body),
         signal,
       })
@@ -452,7 +461,7 @@ export const api = {
       get<{ replays: Replay[]; total: number }>('/replays', params as Record<string, string | number>),
   },
   ca: {
-    certUrl: () => BASE + '/ca/cert',
+    certUrl: () => BASE + '/ca/cert' + (API_TOKEN ? '?token=' + encodeURIComponent(API_TOKEN) : ''),
   },
   mcp: {
     status: () => get<MCPStatus>('/mcp/status'),

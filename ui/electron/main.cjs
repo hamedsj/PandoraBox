@@ -246,7 +246,7 @@ function createLauncher() {
 function waitForBackend(retries = 30) {
   return new Promise((resolve, reject) => {
     function check(n) {
-      const req = http.get('http://localhost:7777/api/proxy/status', (res) => {
+      const req = http.get('http://localhost:7777/healthz', (res) => {
         resolve()
       })
       req.on('error', () => {
